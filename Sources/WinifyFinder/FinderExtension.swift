@@ -1,0 +1,167 @@
+import FinderSync
+import AppKit
+import os
+
+@objc(WinifyFinder)
+final class WinifyFinder: FIFinderSync {
+    private let finder = FIFinderSyncController.default()
+    private let settings = OSAllocatedUnfairLock(initialState: FinderSettings())
+    private let center = DistributedNotificationCenter.default()
+    @MainActor private lazy var clipboard = FileClipboard()
+
+    override init() {
+        super.init()
+        finder.directoryURLs = []
+        center.addObserver(self, selector: #selector(update(_:)), name: FinderSettings.update,
+                           object: nil, suspensionBehavior: .deliverImmediately)
+        center.addObserver(self, selector: #selector(undoMove(_:)), name: FinderSettings.undo,
+                           object: nil, suspensionBehavior: .deliverImmediately)
+        center.postNotificationName(FinderSettings.request, object: nil, userInfo: nil, deliverImmediately: true)
+    }
+
+    @objc private func update(_ note: Notification) {
+        let value = FinderSettings.decode(note.object as? String)
+        settings.withLock { $0 = value }
+        DispatchQueue.main.async {
+            self.clipboard.join(value.clipboard ? value.cutSession : nil)
+            FolderAccess.fullDiskAccess = value.fullDiskAccess && value.active
+        }
+        if finder.directoryURLs.isEmpty == value.active {
+            finder.directoryURLs = value.active ? [URL(fileURLWithPath: "/", isDirectory: true)] : []
+        }
+    }
+
+    override func menu(for kind: FIMenuKind) -> NSMenu? {
+        let value = settings.withLock { $0 }
+        guard value.active else { return nil }
+        if kind == .contextualMenuForContainer {
+            guard finder.targetedURL()?.isFileURL == true else { return nil }
+            return Self.menu(value, background: true, target: self)
+        }
+        if kind == .contextualMenuForItems, value.clipboard,
+           let items = finder.selectedItemURLs(), !items.isEmpty, items.allSatisfy(\.isFileURL) {
+            return Self.menu(value, background: false, target: self, folder: Self.singleFolder(items) != nil)
+        }
+        return nil
+    }
+
+    private static func singleFolder(_ items: [URL]) -> URL? {
+        guard items.count == 1, let url = items.first, url.isFileURL,
+              let info = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey]),
+              info.isDirectory == true, info.isPackage != true else { return nil }
+        return url
+    }
+
+    static func menu(_ value: FinderSettings, background: Bool, target: AnyObject,
+                     folder: Bool = false, board: NSPasteboard = .general) -> NSMenu? {
+        let menu = NSMenu()
+        func add(_ title: String, _ symbol: String, _ action: Selector?, in parent: NSMenu) -> NSMenuItem {
+            let item = parent.addItem(withTitle: title, action: action, keyEquivalent: "")
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            item.target = target
+            return item
+        }
+        func addPaste(_ action: Selector) {
+            guard value.clipboard else { return }
+            let count = board.changeCount
+            guard let kind = PasteContent.available(on: board), board.changeCount == count else { return }
+            let item = add("粘贴", kind.symbol, action, in: menu)
+            // Finder forwards the tag to the action, just as it does for templates.
+            item.tag = count
+        }
+        if background {
+            if !value.types.isEmpty {
+                let root = add("新建文件", "doc.badge.plus", nil, in: menu)
+                let sub = NSMenu(title: root.title)
+                for (index, type) in value.types.enumerated() {
+                    let item = add(type.title, type.symbol, #selector(createFile(_:)), in: sub)
+                    item.tag = index + 1
+                }
+                root.submenu = sub
+            }
+            addPaste(#selector(pasteFiles(_:)))
+            if value.refresh { _ = add("刷新", "arrow.clockwise", #selector(refreshFolder(_:)), in: menu) }
+        } else if value.clipboard {
+            _ = add("剪切", "scissors", #selector(cutFiles(_:)), in: menu)
+            _ = add("复制", "doc.on.doc", #selector(copyFiles(_:)), in: menu)
+            if folder { addPaste(#selector(pasteIntoFolder(_:))) }
+            _ = add("删除", "trash", #selector(removeFiles(_:)), in: menu)
+        }
+        return menu.items.isEmpty ? nil : menu
+    }
+
+    // Finder's current URLs are only valid during the action callback.
+    @objc private func createFile(_ sender: NSMenuItem) {
+        let types = settings.withLock { $0.types }
+        guard sender.tag > 0, types.indices.contains(sender.tag - 1),
+              let folder = finder.targetedURL(), folder.isFileURL else { return }
+        let type = types[sender.tag - 1]
+        guard type.title == sender.title else { return }
+        Task { @MainActor in
+            do {
+                let grant = try await FolderAccess.grants([folder], purpose: .create)
+                guard self.settings.withLock({ $0.types.contains(type) }) else { return }
+                let file = try withExtendedLifetime(grant) { try type.create(in: folder) }
+                if folder.lastPathComponent != "Desktop" {
+                    NSWorkspace.shared.activateFileViewerSelecting([file])
+                }
+            } catch { await FolderAccess.report(error, title: "无法新建文件") }
+        }
+    }
+
+    @objc private func cutFiles(_ sender: Any?) { store(cutting: true) }
+    @objc private func copyFiles(_ sender: Any?) { store(cutting: false) }
+
+    private func store(cutting: Bool) {
+        guard settings.withLock({ $0.clipboard }), let urls = finder.selectedItemURLs() else { return }
+        Task { @MainActor in
+            do { try self.clipboard.write(urls, cutting: cutting) }
+            catch { await FolderAccess.report(error, title: "无法写入剪贴板") }
+        }
+    }
+
+    @objc private func removeFiles(_ sender: Any?) {
+        // Finder may flatten alternate menu items. Use a single command
+        // and sample Shift synchronously before crossing the process boundary.
+        let permanent = NSEvent.modifierFlags.contains(.shift)
+        let value = settings.withLock { $0 }
+        guard value.clipboard, let session = value.cutSession, let items = finder.selectedItemURLs(),
+              !items.isEmpty, items.allSatisfy(\.isFileURL) else { return }
+        Task { @MainActor in
+            do { try await FolderAccess.requestRemoval(items, permanent: permanent, session: session) }
+            catch { await FolderAccess.report(error, title: permanent ? "无法彻底删除" : "无法移至废纸篓") }
+        }
+    }
+
+    @objc private func pasteFiles(_ sender: NSMenuItem) {
+        guard settings.withLock({ $0.clipboard }), let folder = finder.targetedURL(), folder.isFileURL else { return }
+        paste(to: folder, count: sender.tag)
+    }
+
+    @objc private func pasteIntoFolder(_ sender: NSMenuItem) {
+        guard settings.withLock({ $0.clipboard }), let items = finder.selectedItemURLs(),
+              let folder = Self.singleFolder(items) else { return }
+        paste(to: folder, count: sender.tag)
+    }
+
+    private func paste(to folder: URL, count: Int) {
+        Task { @MainActor in
+            do { try await clipboard.paste(to: folder, expectedCount: count) }
+            catch { await FolderAccess.report(error, title: "无法粘贴") }
+        }
+    }
+
+    @objc private func undoMove(_ note: Notification) {
+        guard settings.withLock({ $0.clipboard }),
+              let value = note.object as? String, let token = UUID(uuidString: value) else { return }
+        Task { @MainActor in
+            do { try await clipboard.undo(token) }
+            catch { await FolderAccess.report(error, title: "无法撤销移动") }
+        }
+    }
+
+    @objc private func refreshFolder(_ sender: Any?) {
+        guard settings.withLock({ $0.refresh }), let folder = finder.targetedURL(), folder.isFileURL else { return }
+        DispatchQueue.main.async { NSWorkspace.shared.noteFileSystemChanged(folder.path) }
+    }
+}

@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-labelledby="name">
+  <title id="name">Winify · 浅天蓝</title>
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2=".32" y2="1">
+      <stop stop-color="#bee8ff"/><stop offset=".55" stop-color="#a7d9f5"/><stop offset="1" stop-color="#92cff8"/>
+    </linearGradient>
+    <linearGradient id="frame" x2="0" y2="1">
+      <stop stop-color="#414145"/><stop offset=".5" stop-color="#333437"/><stop offset="1" stop-color="#3c3c40"/>
+    </linearGradient>
+    <linearGradient id="blue" x1=".25" y1="0" x2=".6" y2="1">
+      <stop stop-color="#0a81ff"/><stop offset=".93" stop-color="#006ef8"/><stop offset="1" stop-color="#0064e8"/>
+    </linearGradient>
+    <filter id="soft" x="-35%" y="-35%" width="170%" height="170%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="6"/>
+    </filter>
+    <filter id="contact" x="-35%" y="-35%" width="170%" height="170%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="3.8"/>
+    </filter>
+    <path id="tile" d="M512 100H370C282 100 234 104 190 132Q154 154 132 190C104 234 100 282 100 370V654C100 742 104 790 132 834Q154 870 190 892C234 920 282 924 370 924H654C742 924 790 920 834 892Q870 870 892 834C920 790 924 742 924 654V370C924 282 920 234 892 190Q870 154 834 132C790 104 742 100 654 100Z"/>
+    <!-- Local origin is the exact center of the screen aperture and the four panes. -->
+    <path id="monitor" fill-rule="evenodd" d="M-234 -182H234Q288 -182 288 -128V157Q288 202 243 202H19V250H87A14 14 0 0 1 87 278H-87A14 14 0 0 1 -87 250H-19V202H-243Q-288 202 -288 157V-128Q-288 -182 -234 -182Z M-234 -154Q-260 -154 -260 -128V140Q-260 154 -246 154H246Q260 154 260 140V-128Q260 -154 234 -154Z"/>
+    <g id="grid" transform="scale(1.12)">
+      <rect x="-100" y="-100" width="90" height="90" rx="4"/>
+      <rect x="10" y="-100" width="90" height="90" rx="4"/>
+      <rect x="-100" y="10" width="90" height="90" rx="4"/>
+      <rect x="10" y="10" width="90" height="90" rx="4"/>
+    </g>
+  </defs>
+  <use href="#tile" y="6" fill="#224e76" opacity=".2" filter="url(#soft)"/>
+  <use href="#tile" fill="url(#sky)" stroke="#88c2e5" stroke-width="1.5"/>
+  <g transform="translate(512 470)">
+    <use href="#monitor" y="8" fill="#163557" opacity=".28" filter="url(#soft)"/>
+    <use href="#monitor" fill="url(#frame)"/>
+    <use href="#grid" y="6" fill="#0b3775" opacity=".3" filter="url(#contact)"/>
+    <use href="#grid" fill="url(#blue)"/>
+  </g>
+</svg>

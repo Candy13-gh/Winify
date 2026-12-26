@@ -1,0 +1,135 @@
+import AppKit
+import Carbon.HIToolbox
+
+extension AutoQuitTests {
+    static func checkMouse(_ modules: WinifyModules, defaults: UserDefaults) {
+        let model = modules.mouse
+        precondition(!model.enabled && !model.listening && model.settings == MouseSettings())
+        ModuleID.mouse.setAdded(true, in: modules)
+        precondition(ModuleID.added(in: modules) == [.mouse] && !ModuleID.mouse.ready(in: modules))
+        model.settings.speed = 1.4
+        model.settings.command = .system
+        let saved = Mouse(defaults: defaults)
+        precondition(saved.enabled && saved.settings == model.settings)
+        ModuleID.mouse.setAdded(false, in: modules)
+        precondition(!Mouse(defaults: defaults).enabled && Mouse(defaults: defaults).settings == saved.settings)
+        model.settings = MouseSettings()
+        print("PASS  mouse module opt-in, disabled until listening, settings saved across removal")
+
+        var settings = MouseSettings()
+        func line(_ y: Int32, x: Int32 = 0, flags: CGEventFlags = []) -> CGEvent {
+            let e = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2,
+                            wheel1: y, wheel2: x, wheel3: 0)!
+            e.flags = flags
+            e.location = CGPoint(x: 80, y: 110)
+            return e
+        }
+        func route(_ e: CGEvent) -> Wheel.Output { Wheel.route(e, settings: settings) }
+        precondition(route(line(1)) == .scroll(x: 0, y: -1))
+        precondition(route(line(-1, flags: .maskCommand)) == .zoom(inward: true))
+        precondition(route(line(1, flags: .maskCommand)) == .zoom(inward: false))
+        precondition(route(line(1, flags: .maskShift)) == .scroll(x: -1, y: 0))
+        precondition(route(line(0, x: -1, flags: .maskShift)) == .scroll(x: 1, y: 0))
+        precondition(route(line(1, flags: .maskAlternate)) == .scroll(x: 0, y: -1))
+        precondition(route(line(1, flags: .maskControl)) == .scroll(x: 0, y: -1))
+        precondition(route(line(1, flags: [.maskControl, .maskCommand])) == .pass)
+        settings.reverse = false
+        settings.speed = 1.5
+        settings.smoothness = .off
+        settings.command = .system
+        settings.control = .zoom
+        precondition(route(line(1)) == .scroll(x: 0, y: 1))
+        precondition(route(line(1, flags: .maskCommand)) == .pass)
+        precondition(route(line(1, flags: .maskControl)) == .zoom(inward: true))
+        for inward in [true, false] {
+            let keys = Wheel.zoomKeys(inward: inward)!
+            precondition(keys.map(\.type) == [.keyDown, .keyUp])
+            precondition(keys.allSatisfy { $0.flags == .maskCommand &&
+                $0.getIntegerValueField(.keyboardEventKeycode) == (inward ? kVK_ANSI_Equal : kVK_ANSI_Minus) })
+        }
+        print("PASS  mouse reversal, speed, system passthrough, remapping and zoom shortcut pairs")
+        for field in [CGEventField.scrollWheelEventScrollPhase, .scrollWheelEventMomentumPhase, .scrollWheelEventIsContinuous] {
+            let e = line(1, flags: .maskControl)
+            e.setIntegerValueField(field, value: 1)
+            precondition(route(e) == .pass)
+        }
+        let synthetic = Wheel.pixels(x: -12, y: 0, at: .zero, flags: .maskShift)!
+        precondition(synthetic.flags.isEmpty && synthetic.getIntegerValueField(.scrollWheelEventPointDeltaAxis2) == -12)
+        precondition(synthetic.getIntegerValueField(.scrollWheelEventIsContinuous) == 1 && route(synthetic) == .pass)
+        let horizontal = NSEvent(cgEvent: synthetic)!
+        precondition(horizontal.hasPreciseScrollingDeltas && horizontal.scrollingDeltaX == -12 && horizontal.scrollingDeltaY == 0)
+        let vertical = NSEvent(cgEvent: Wheel.pixels(x: 0, y: 6, at: .zero, flags: .maskControl)!)!
+        precondition(vertical.scrollingDeltaY == 6 && vertical.scrollingDeltaX == 0)
+        synthetic.setIntegerValueField(.scrollWheelEventIsContinuous, value: 0)
+        precondition(route(synthetic) == .pass)
+        print("PASS  continuous and phased events bypass mouse optimization, emitted pixels never loop")
+
+        settings = MouseSettings()
+        precondition(route(line(12)) == route(line(1)) && route(line(1, x: 1)) == .pass)
+        func tick(_ time: Double, _ previous: WheelMotion? = nil, y: Int = 1,
+                  flags: CGEventFlags = [], reduced: Bool = false, target: Int64 = 10) -> WheelMotion {
+            let e = line(1, flags: flags)
+            e.timestamp = UInt64(((time + 1) * 1e9).rounded())
+            e.setIntegerValueField(.eventTargetUnixProcessID, value: target)
+            return WheelMotion(x: 0, y: y, event: e, settings: settings, now: time,
+                               screenSpan: 1080, reduceMotion: reduced, previous: previous)
+        }
+        var initial = tick(0)
+        precondition(initial.distance == 60 && initial.baseTime == 0.18)
+        var positions = [Int]()
+        var total = 0
+        for t in [0.03, 0.06, 0.09, 0.12, 0.15, 0.18, 0.21, 0.30] {
+            total += initial.step(at: initial.start + t).y
+            positions.append(total)
+        }
+        precondition(positions.prefix(4) == [10, 20, 30, 40] && positions[5] < 60 && total == 60)
+        precondition(initial.step(at: 0.5).y == 0)
+        print("PASS  constant-speed onset and damped stop, cumulative pixels: \(positions)")
+        func travel(_ times: [Double]) -> Int {
+            var last: WheelMotion?
+            var sum = 0
+            var frame = 1.0 / 120
+            for t in times {
+                while frame < t {
+                    sum += last?.step(at: frame).y ?? 0
+                    frame += 1.0 / 120
+                }
+                var current = tick(t, last)
+                sum += current.step(at: t).y
+                last = current
+            }
+            return sum + last!.step(at: times.last! + 1).y
+        }
+        let slow = travel([0, 0.4, 0.8, 1.2])
+        let medium = travel([0, 0.05, 0.10, 0.15])
+        let fast = travel([0, 0.01, 0.02, 0.03])
+        precondition(slow == 240 && medium == 279 && fast == 420, "Travel \(slow) \(medium) \(fast)")
+        precondition(travel([0, 0.001, 0.002, 0.003]) == fast)
+        let a = tick(0)
+        let b = tick(0.02, a)
+        let c = tick(0.10, b)
+        precondition(b.baseTime < c.baseTime && c.baseTime < a.baseTime)
+        precondition(tick(0.12, c, y: -1).distance == 60)
+        precondition(tick(0.12, c, target: 11).distance == 60)
+        precondition(tick(0.12, c, flags: .maskAlternate).distance == 1)
+        precondition(tick(0.12, c, flags: .maskControl).distance == 459)
+        precondition(!a.matches(.zero, flags: []) && a.matches(a.point, flags: .maskAlphaShift))
+        precondition(tick(0, reduced: true).baseTime == 0)
+        print("PASS  four ticks at 400 / 50 / 10 ms: \(slow) / \(medium) / \(fast) px, reset on reversal, modifier and target changes")
+        settings.smoothness = .off
+        settings.speed = 1.5
+        var immediate = tick(0)
+        precondition(immediate.baseTime == 0 && immediate.step(at: 0).y == 45)
+        settings.smoothness = .high
+        settings.speed = 1
+        precondition(tick(0).distance == 90)
+        var sustained = tick(0)
+        for n in 1...300 {
+            _ = sustained.step(at: Double(n - 1) / 1000)
+            sustained = tick(Double(n) / 1000, sustained)
+            precondition(sustained.distance <= 4096)
+        }
+        precondition(sustained.step(at: 2).done)
+        print("PASS  immediate scroll, speed multiplier, bounded free spin and smooth tail termination")
+    }
+}

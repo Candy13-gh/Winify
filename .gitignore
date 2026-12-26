@@ -1,0 +1,16 @@
+.DS_Store
+.build/
+.swiftpm/
+dist/
+xcuserdata/
+.winify-auto-install
+.winify-signing-identity
+
+# Local signing material and developer environment
+*.p12
+*.pfx
+*.key
+*.pem
+*.provisionprofile
+.env
+.env.local

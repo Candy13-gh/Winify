@@ -1,0 +1,3 @@
+# Keep design studies in the working repository and out of source archives.
+/Docs/Icons export-ignore
+/Docs/Winify-Modules-* export-ignore

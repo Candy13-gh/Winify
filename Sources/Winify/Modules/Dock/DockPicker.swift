@@ -1,0 +1,372 @@
+import SwiftUI
+
+// The system Dock label is a 26 pt capsule with a regular 14 pt caption.
+// Size the panel with the same typeface and insets as the hosted SwiftUI rows.
+enum DockMetrics {
+    static let font = NSFont.systemFont(ofSize: 14, weight: .regular)
+    static let line: CGFloat = 26
+    static let inset: CGFloat = 5
+    static let padding: CGFloat = 9
+    static let separator: CGFloat = 1
+    static let radius: CGFloat = line / 2
+    static let maxRows = 10
+
+    static func body(title: String, labels: [String], minimized: [Bool]) -> CGSize {
+        func width(_ text: String) -> CGFloat {
+            (text as NSString).size(withAttributes: [.font: font]).width
+        }
+        let longest = labels.indices.map { width(labels[$0]) + (minimized[$0] ? 22 : 0) }.max() ?? 0
+        let content = max(width(title), longest)
+        return CGSize(width: min(360, max(146, ceil(content) + 2 * (padding + inset))),
+                      height: inset + line * CGFloat(min(labels.count, maxRows) + 1) + separator)
+    }
+}
+
+final class DockPicker {
+    static func labels(_ titles: [String]) -> [String] {
+        let clean = titles.map { $0.split(whereSeparator: \.isNewline).joined(separator: " ")
+                .trimmingCharacters(in: .whitespaces) }
+        let counts = Dictionary(grouping: clean, by: { $0 }).mapValues(\.count)
+        return clean.enumerated().map { index, name in
+            if name.isEmpty { return "窗口 \(index + 1)" }
+            return counts[name] == 1 ? name : "\(name)（\(index + 1)）"
+        }
+    }
+
+    let panel: NSPanel
+    private let target: DockWindows
+    private var completion: ((Int?) -> Void)?
+    private var monitors: [Any] = []
+    private var timer: Timer?
+    private var leftAt: TimeInterval?
+
+    init(_ target: DockWindows) {
+        self.target = target
+        panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                        backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.hidesOnDeactivate = false
+        panel.becomesKeyOnlyIfNeeded = true
+        panel.acceptsMouseMovedEvents = true
+        panel.animationBehavior = .none
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 1)
+        panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .transient, .ignoresCycle]
+    }
+
+    // The event tap and global monitor both see screen coordinates from CG.
+    func keepsOpen(at point: CGPoint, flags: CGEventFlags) -> Bool {
+        panel.isVisible && !target.app.isTerminated && DockClick.plain(flags) && target.icon.contains(point)
+    }
+
+    func show(_ completion: @escaping (Int?) -> Void) {
+        let screens = NSScreen.screens
+        guard let top = screens.first?.frame.maxY else { completion(nil); return }
+        let icon = WindowLayout.convert(target.icon, primaryTop: top)
+        guard let screen = screens.first(where: { $0.frame.contains(CGPoint(x: icon.midX, y: icon.midY)) })
+        else { completion(nil); return }
+        let placement = configure(icon: icon, screen: screen.visibleFrame, completion: completion)
+        panel.orderFrontRegardless()
+
+        let events: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]
+        if let monitor = NSEvent.addGlobalMonitorForEvents(matching: events, handler: { [weak self] event in
+            if event.type == .leftMouseDown, let click = event.cgEvent,
+               self?.keepsOpen(at: click.location, flags: click.flags) == true { return }
+            if event.type != .keyDown || event.keyCode == 53 { self?.dismiss() }
+        }) { monitors.append(monitor) }
+        if let monitor = NSEvent.addLocalMonitorForEvents(matching: events, handler: { [weak self] event in
+            if event.type == .keyDown {
+                if event.keyCode == 53 { self?.dismiss(); return nil }
+            } else if event.window !== self?.panel { self?.dismiss() }
+            return event
+        }) { monitors.append(monitor) }
+
+        // Track only while open. Crossing to another tile must not eat its click.
+        let watch = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
+            self?.track(NSEvent.mouseLocation, placement: placement)
+        }
+        RunLoop.main.add(watch, forMode: .common)
+        timer = watch
+    }
+
+    @discardableResult
+    func configure(icon: CGRect, screen: CGRect, completion: @escaping (Int?) -> Void = { _ in }) -> DockPlacement {
+        self.completion = completion
+        let title = DockWindows.title(target.dockTitle, bundle: target.app.bundleURL, appName: target.app.localizedName)
+        let labels = Self.labels(target.windows.map(\.title))
+        let minimized = target.windows.map(\.minimized)
+        let size = DockMetrics.body(title: title, labels: labels, minimized: minimized)
+        let placement = DockPlacement(icon: icon, screen: screen, body: size)
+        let dark = panel.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let list = DockList(title: title, labels: labels, minimized: minimized,
+                            placement: placement, ink: Color(white: dark ? 0.96 : 0.12)) { [weak self] index in
+            self?.dismiss(index)
+        }
+        panel.setFrame(placement.frame, display: false)
+        let content = DockHostingView(rootView: list)
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) {
+            panel.contentView = Self.glass(around: content, placement: placement)
+        } else {
+            panel.contentView = content
+        }
+        #else
+        panel.contentView = content
+        #endif
+        return placement
+    }
+
+    #if compiler(>=6.2)
+    // Let AppKit merge the glass surfaces. A material behind the list
+    // would obscure the backdrop that the glass is supposed to refract.
+    @available(macOS 26, *)
+    private static func glass(around content: NSView, placement: DockPlacement) -> NSView {
+        let bounds = CGRect(origin: .zero, size: placement.frame.size)
+        let container = NSGlassEffectContainerView(frame: bounds)
+        container.spacing = 4
+        let group = NSView(frame: bounds)
+        let depth = DockPlacement.tip
+        var body = bounds
+        let point: CGPoint
+        let direction: CGVector
+        switch placement.edge {
+        case .bottom:
+            body.origin.y += depth
+            body.size.height -= depth
+            point = CGPoint(x: placement.arrow, y: body.minY)
+            direction = CGVector(dx: 0, dy: -1)
+        case .left:
+            body.origin.x += depth
+            body.size.width -= depth
+            point = CGPoint(x: body.minX, y: bounds.height - placement.arrow)
+            direction = CGVector(dx: -1, dy: 0)
+        case .right:
+            body.size.width -= depth
+            point = CGPoint(x: body.maxX, y: bounds.height - placement.arrow)
+            direction = CGVector(dx: 1, dy: 0)
+        }
+        // Two overlapping rounded pieces taper to the tip. Keep each view
+        // axis aligned so AppKit can lay it out and fuse it into the body.
+        func addTip(radius: CGFloat, offset: CGFloat) {
+            let center = CGPoint(x: point.x + direction.dx * offset, y: point.y + direction.dy * offset)
+            let part = NSGlassEffectView(frame: CGRect(x: center.x - radius, y: center.y - radius,
+                                                       width: 2 * radius, height: 2 * radius))
+            part.cornerRadius = radius
+            group.addSubview(part)
+        }
+        addTip(radius: 10, offset: -6)
+        addTip(radius: 3.5, offset: depth - 3.5)
+        let glass = NSGlassEffectView(frame: body)
+        glass.cornerRadius = DockMetrics.radius
+        content.frame = glass.bounds
+        content.autoresizingMask = [.width, .height]
+        glass.contentView = content
+        group.addSubview(glass)
+        container.contentView = group
+        return container
+    }
+    #endif
+
+    func track(_ point: CGPoint, placement: DockPlacement) {
+        guard !target.app.isTerminated, panel.isVisible else { dismiss(); return }
+        switch placement.region(point) {
+        case .inside: leftAt = nil
+        case .otherTile: dismiss()
+        case .outside:
+            let now = ProcessInfo.processInfo.systemUptime
+            if let leftAt {
+                if now - leftAt > 0.16 { dismiss() }
+            } else { leftAt = now }
+        }
+    }
+
+    func dismiss(_ selection: Int? = nil) {
+        timer?.invalidate()
+        timer = nil
+        monitors.forEach(NSEvent.removeMonitor)
+        monitors.removeAll()
+        let done = completion
+        completion = nil
+        panel.orderOut(nil)
+        done?(selection)
+    }
+}
+
+// Geometry in AppKit screen coordinates. Keep the arrow aligned when the
+// bubble needs to slide inwards near a screen corner.
+struct DockPlacement {
+    enum Edge { case bottom, left, right }
+    enum Region { case inside, otherTile, outside }
+    static let tip: CGFloat = 7
+    static let bottomGap: CGFloat = 3
+    let icon: CGRect
+    let frame: CGRect
+    let edge: Edge
+    let arrow: CGFloat
+
+    init(icon: CGRect, screen: CGRect, body: CGSize) {
+        self.icon = icon
+        let left = icon.minX - screen.minX, right = screen.maxX - icon.maxX
+        let bottom = icon.minY - screen.minY
+        edge = bottom <= min(left, right) ? .bottom : (left < right ? .left : .right)
+        func clamp(_ value: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat {
+            max(low, min(value, high))
+        }
+        if edge == .bottom {
+            let x = clamp(icon.midX - body.width / 2, screen.minX + 4, screen.maxX - body.width - 4)
+            frame = CGRect(x: x, y: icon.maxY + Self.bottomGap, width: body.width, height: body.height + Self.tip)
+            arrow = clamp(icon.midX - x, 22, body.width - 22)
+        } else {
+            let width = body.width + Self.tip
+            let y = clamp(icon.midY - body.height / 2, screen.minY + 4, screen.maxY - body.height - 4)
+            frame = CGRect(x: edge == .left ? icon.maxX : icon.minX - width, y: y,
+                           width: width, height: body.height)
+            arrow = clamp(frame.maxY - icon.midY, 22, body.height - 22)
+        }
+    }
+
+    func region(_ point: CGPoint) -> Region {
+        if frame.contains(point) || icon.contains(point) { return .inside }
+        switch edge {
+        case .bottom:
+            // Keep the route from the tile to the pointer open across the gap.
+            if point.y >= icon.maxY && point.y < frame.minY &&
+                point.x >= icon.minX && point.x < icon.maxX { return .inside }
+            if point.y <= icon.maxY && (point.x < icon.minX || point.x >= icon.maxX) { return .otherTile }
+        case .left, .right:
+            let inDock = edge == .left ? point.x <= icon.maxX : point.x >= icon.minX
+            if inDock && (point.y < icon.minY || point.y >= icon.maxY) { return .otherTile }
+        }
+        return .outside
+    }
+}
+
+private final class DockHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+// Draw a single outline for the glass, including the curved pointer. Rotate
+// the bottom edge into place for a vertical Dock.
+private struct DockBubble: Shape {
+    let edge: DockPlacement.Edge
+    let arrow: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        let vertical = edge != .bottom
+        let w = vertical ? rect.height : rect.width
+        let h = vertical ? rect.width : rect.height
+        let base = h - DockPlacement.tip
+        let top: CGFloat = 0, l: CGFloat = 0, r = w
+        let radius = DockMetrics.radius
+        let a = min(r - radius - 8, max(l + radius + 8, arrow))
+        var path = Path()
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            switch edge {
+            case .bottom: return CGPoint(x: x, y: y)
+            case .left: return CGPoint(x: h - y, y: x)
+            case .right: return CGPoint(x: y, y: x)
+            }
+        }
+        path.move(to: p(l + radius, top))
+        path.addLine(to: p(r - radius, top))
+        path.addQuadCurve(to: p(r, top + radius), control: p(r, top))
+        path.addLine(to: p(r, base - radius))
+        path.addQuadCurve(to: p(r - radius, base), control: p(r, base))
+        path.addLine(to: p(a + 8, base))
+        path.addCurve(to: p(a, h), control1: p(a + 5, base), control2: p(a + 2, h))
+        path.addCurve(to: p(a - 8, base), control1: p(a - 2, h), control2: p(a - 5, base))
+        path.addLine(to: p(l + radius, base))
+        path.addQuadCurve(to: p(l, base - radius), control: p(l, base))
+        path.addLine(to: p(l, top + radius))
+        path.addQuadCurve(to: p(l + radius, top), control: p(l, top))
+        path.closeSubpath()
+        return path
+    }
+}
+
+private struct DockList: View {
+    let title: String
+    let labels: [String]
+    let minimized: [Bool]
+    let placement: DockPlacement
+    let ink: Color
+    let select: (Int) -> Void
+    @Environment(\.displayScale) private var scale
+    @ViewState private var hovered: Int?
+
+    var body: some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) {
+            contents
+        } else {
+            legacyBubble
+        }
+        #else
+        legacyBubble
+        #endif
+    }
+
+    private var contents: some View {
+        VStack(spacing: 0) {
+            Group {
+                if labels.count > DockMetrics.maxRows { ScrollView { rows } }
+                else { rows }
+            }
+            .frame(height: DockMetrics.line * CGFloat(min(labels.count, DockMetrics.maxRows)))
+            ink.opacity(0.2).frame(height: 1 / scale).frame(height: DockMetrics.separator, alignment: .bottom)
+                .padding(.horizontal, DockMetrics.padding)
+            Text(verbatim: title).font(Font(DockMetrics.font)).foregroundStyle(ink).lineLimit(1)
+                .padding(.horizontal, DockMetrics.padding).frame(maxWidth: .infinity).frame(height: DockMetrics.line)
+        }
+        .padding(.horizontal, DockMetrics.inset).padding(.top, DockMetrics.inset)
+    }
+
+    private var legacyBubble: some View {
+        let bubble = DockBubble(edge: placement.edge, arrow: placement.arrow)
+        return contents
+            .padding(.bottom, placement.edge == .bottom ? DockPlacement.tip : 0)
+            .padding(.leading, placement.edge == .left ? DockPlacement.tip : 0)
+            .padding(.trailing, placement.edge == .right ? DockPlacement.tip : 0)
+            .frame(width: placement.frame.width, height: placement.frame.height)
+            .clipShape(bubble)
+            .background { surface(bubble) }
+    }
+
+    private func surface(_ bubble: DockBubble) -> some View {
+        // Keep the pointer and body on one continuous material surface.
+        bubble.fill(.regularMaterial)
+            .overlay(bubble.fill(LinearGradient(colors: [.white.opacity(0.13), .clear, .black.opacity(0.035)],
+                                                startPoint: .top, endPoint: .bottom)))
+            .overlay(bubble.stroke(LinearGradient(colors: [.white.opacity(0.65), .white.opacity(0.12)],
+                                                  startPoint: .top, endPoint: .bottom), lineWidth: 2)
+                .clipShape(bubble))
+            .overlay(bubble.stroke(.primary.opacity(0.2), lineWidth: 0.7))
+    }
+
+    private var rows: some View {
+        VStack(spacing: 0) {
+            ForEach(labels.indices, id: \.self) { index in
+                Button { select(index) } label: {
+                    HStack(spacing: 5) {
+                        if minimized[index] {
+                            Image(systemName: "minus.square").accessibilityLabel("已最小化")
+                        }
+                        Text(verbatim: labels[index]).lineLimit(1).truncationMode(.middle)
+                    }
+                    .font(Font(DockMetrics.font))
+                    .padding(.horizontal, DockMetrics.padding).frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(height: DockMetrics.line)
+                    .foregroundStyle(hovered == index ? Color.white : ink)
+                    .background(hovered == index ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 10))
+                    .contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                    .onHover { inside in
+                        if inside { hovered = index }
+                        else if hovered == index { hovered = nil }
+                    }
+            }
+        }
+    }
+}
