@@ -314,7 +314,12 @@ private struct DockList: View {
     private var contents: some View {
         VStack(spacing: 0) {
             Group {
-                if labels.count > DockMetrics.maxRows { ScrollView { rows } }
+                if labels.count > DockMetrics.maxRows {
+                    ScrollViewReader { proxy in
+                        ScrollView { rows }
+                            .onAppear { proxy.scrollTo(labels.count - 1, anchor: .bottom) }
+                    }
+                }
                 else { rows }
             }
             .frame(height: DockMetrics.line * CGFloat(min(labels.count, DockMetrics.maxRows)))

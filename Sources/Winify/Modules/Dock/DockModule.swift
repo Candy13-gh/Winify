@@ -79,6 +79,8 @@ private final class DockTap {
     private var instances = DockInstances()
     private var activation: NSObjectProtocol?
     private var generation = 0
+    private var windowOrders: [NSRunningApplication: DockWindowOrder] = [:]
+    private var appActivation: NSObjectProtocol?
 
     private final class Press {
         let down: CGEvent
@@ -109,10 +111,33 @@ private final class DockTap {
         self.port = port
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: port, enable: true)
+        let workspace = NSWorkspace.shared
+        appActivation = workspace.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  app.activationPolicy == .regular, app.processIdentifier != getpid() else { return }
+            _ = self?.order(for: app)
+        }
+        if let front = workspace.frontmostApplication, front.processIdentifier != getpid() {
+            _ = order(for: front)
+        }
+    }
+
+    private func order(for app: NSRunningApplication) -> DockWindowOrder {
+        windowOrders = windowOrders.filter { !$0.key.isTerminated }
+        if let order = windowOrders[app] { return order }
+        let order = DockWindowOrder()
+        windowOrders[app] = order
+        order.observe(app)
+        return order
     }
 
     func stop() {
         stopLearning()
+        if let appActivation { NSWorkspace.shared.notificationCenter.removeObserver(appActivation) }
+        appActivation = nil
+        windowOrders.removeAll()
         picker?.dismiss()
         if let port { CFMachPortInvalidate(port) }
         port = nil
@@ -264,13 +289,14 @@ private final class DockTap {
             // before the first picker became visible.
             if self.picker?.keepsOpen(at: current.down.location, flags: current.down.flags) == true { return }
             self.picker?.dismiss()
-            let list = DockPicker(hit)
+            let ordered = self.order(for: hit.app).arrange(hit)
+            let list = DockPicker(ordered)
             self.picker = list
             list.show { [weak self, weak list] selected in
                 guard let self, self.picker === list else { return }
                 self.picker = nil
                 guard let selected, self.active else { return }
-                self.worker.async { hit.perform(index: selected) }
+                self.worker.async { ordered.perform(index: selected) }
             }
         }
     }

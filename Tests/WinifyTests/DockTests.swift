@@ -130,6 +130,8 @@ extension AutoQuitTests {
             return hit
         }
         NSApp.activate(ignoringOtherApps: true)
+        let order = DockWindowOrder()
+        order.observe(.current)
         let first = newWindow("欢迎 — Demo (工作区)")
         first.collectionBehavior = [.fullScreenPrimary]
         defer { first.close() }
@@ -194,7 +196,9 @@ extension AutoQuitTests {
         pump()
         second.makeKeyAndOrderFront(nil)
         pump()
-        let group = inspect(.choose)
+        let raw = inspect(.choose)
+        let group = order.arrange(raw)
+        precondition(group.windows.map(\.title) == [first.title, second.title])
         precondition(group.dockTitle == "Visual Studio Code")
         let screen = NSScreen.screens[0].visibleFrame
         let icon = CGRect(x: screen.midX - 24, y: screen.minY - 48, width: 48, height: 48)
@@ -294,6 +298,15 @@ extension AutoQuitTests {
         print("PASS  native minimize, restore, choose and focus using only test windows")
         second.miniaturize(nil)
         pump()
+        let minimized = inspect(.choose)
+        // A front-to-back list can reverse even if both windows have the same title.
+        let flipped = DockWindows(app: app, root: group.root, icon: tile, windows: group.windows.reversed(),
+                                  action: .choose, dockTitle: group.dockTitle)
+        precondition(order.arrange(flipped).windows.map(\.title) == [first.title, second.title])
+        let reordered = order.arrange(minimized)
+        precondition(reordered.windows.map(\.title) == [first.title, second.title])
+        precondition(reordered.windows[1].minimized)
+        print("PASS  Dock keeps creation order after focus and minimization")
         let candidates = SwitchWindow.inspect(.current, front: getpid(), deadline: .now() + 1)
         guard let target = candidates.first(where: { $0.title == second.title && $0.minimized }) else {
             fatalError("Minimized window missing from switcher")
