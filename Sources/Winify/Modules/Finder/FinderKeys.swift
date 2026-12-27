@@ -20,13 +20,30 @@ final class FinderKeys {
         private(set) var candidate: Int?
         var deferredPaste: FinderMove.FileView?
 
-        var fromMenu: Bool { selection != nil }
-
         static func menu(_ request: FolderRequest, before count: Int) -> Self? {
             guard request.purpose == .finderCopy || request.purpose == .finderCut,
                   request.folders.isEmpty, let urls = request.selection,
                   !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return nil }
             return Self(before: count, cutting: request.purpose == .finderCut, selection: urls)
+        }
+
+        // The blue outline on a background item lasts only for the context
+        // menu. Finder's subsequent Edit > Copy acts on a different selection.
+        // Keep a file reference and a plain filename for each item. Build the
+        // entire batch before touching the board, then verify it before cutting.
+        mutating func writeMenuSelection(to board: NSPasteboard) -> Int? {
+            guard let selection, !selection.isEmpty else { return nil }
+            var items = [NSPasteboardItem]()
+            for url in selection {
+                let item = NSPasteboardItem()
+                guard url.isFileURL, item.setString(url.absoluteString, forType: .fileURL),
+                      item.setString(url.lastPathComponent, forType: .string) else { return nil }
+                items.append(item)
+            }
+            guard board.changeCount == before else { return nil }
+            let revision = board.clearContents()
+            guard board.changeCount == revision, board.writeObjects(items) else { return nil }
+            return confirmedCount(on: board)
         }
 
         // clearContents and the first file representation can arrive on
@@ -149,7 +166,7 @@ final class FinderKeys {
             return false
         case .cut:
             guard fileViewFocused() else { return false }
-            beginCopy(Capture(before: count))
+            beginKeyboardCut(before: count)
         case .move:
             guard let view = focusedFileView(pasting: true) else { return false }
             if pending != nil {
@@ -188,14 +205,15 @@ final class FinderKeys {
     }
 
     // Called on the main queue after the extension and session were verified.
-    // Let the context menu close before asking Finder to perform the command.
     func enqueue(_ request: FolderRequest) -> Bool {
         guard let session, session == request.sessionName, !pasting,
               let count = request.pasteboardCount, count == NSPasteboard.general.changeCount else { return false }
         switch request.purpose {
         case .finderCopy, .finderCut:
-            guard let capture = Capture.menu(request, before: count) else { return false }
-            beginCopy(capture)
+            guard var capture = Capture.menu(request, before: count) else { return false }
+            resetCut()
+            guard let revision = capture.writeMenuSelection(to: .general) else { return false }
+            if capture.cutting { cutCount = revision }
         case .finderPaste:
             guard pending == nil, let target = Target(request),
                   FinderClipboard.canPaste(.general, count: count) else { return false }
@@ -205,10 +223,10 @@ final class FinderKeys {
         return true
     }
 
-    private func beginCopy(_ capture: Capture) {
+    private func beginKeyboardCut(before count: Int) {
         resetCut()
-        pending = capture
-        request(.copy, count: capture.before, target: nil, token: ticket)
+        pending = Capture(before: count)
+        request(.copy, count: count, target: nil, token: ticket)
     }
 
     static func pasteCommand(count: Int, cutCount: Int?) -> FinderMove.Command {
@@ -247,11 +265,9 @@ final class FinderKeys {
     private func request(_ action: FinderMove.Command, count: Int, target: Target?, token: Int,
                          keyboardView: FinderMove.FileView? = nil, attempt: Int = 0) {
         // A context menu can still be tracking when Finder Sync calls back.
-        // Wait for it on both ends of a cut, before inspecting the file view.
-        let menuCut = action == .copy && pending?.cutting == true && pending?.fromMenu == true
         let menuMove = action == .move && target != nil
         let desktopPaste = target?.isDesktopBackground == true
-        let delay = attempt == 0 ? (menuCut || menuMove || desktopPaste ? 0.08 : 0) : 0.03
+        let delay = attempt == 0 ? (menuMove || desktopPaste ? 0.08 : 0) : 0.03
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self, self.ticket == token, let root = self.root, let app = self.app else { return }
             @MainActor func stopRequest(_ reason: String) {
@@ -345,16 +361,13 @@ final class FinderKeys {
         return Set(files.map { $0.standardizedFileURL.path }) == Set(urls.map { $0.standardizedFileURL.path })
     }
 
-    // Only the first file change after native Copy can become a cut. Never
-    // write a marker to Finder's pasteboard or read promised data in the tap.
+    // Only keyboard cuts need to wait for Finder's native Copy.
     private func captureCopy() {
-        guard pending?.selection != nil || app?.isActive == true else { pending = nil; return }
+        guard app?.isActive == true else { pending = nil; return }
         guard let count = pending?.confirmedCount(on: .general), let capture = pending else { return }
         pending = nil
-        cutCount = capture.cutting ? count : nil
-        if capture.cutting {
-            log.notice("Finder cut captured, menu: \(capture.selection != nil, privacy: .public)")
-        }
+        cutCount = count
+        log.notice("Finder keyboard cut captured")
         if let view = capture.deferredPaste {
             beginPaste(count: count, target: nil, keyboardView: view)
         }
@@ -368,10 +381,9 @@ final class FinderKeys {
             if attempts > 1 {
                 self.waitForCopy(token, attempts: attempts - 1)
             } else {
-                let cutting = self.pending?.cutting == true
                 self.pending = nil
-                self.log.notice("Finder copy not confirmed, cut: \(cutting, privacy: .public)")
-                FinderNotice.show(cutting ? "无法剪切" : "无法复制", "未能确认访达拷贝的项目，请重新选择文件。")
+                self.log.notice("Finder keyboard cut not confirmed")
+                FinderNotice.show("无法剪切", "未能确认访达拷贝的项目，请重新选择文件。")
             }
         }
     }

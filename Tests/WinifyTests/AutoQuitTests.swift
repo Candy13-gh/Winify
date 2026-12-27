@@ -573,7 +573,7 @@ enum AutoQuitTests {
         let settings = FinderSettings(types: NewFileType.defaults, clipboard: true, refresh: true)
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
-        let urls = [URL(fileURLWithPath: "/tmp/A"), URL(fileURLWithPath: "/tmp/B")]
+        let urls = [URL(fileURLWithPath: "/tmp/A"), URL(fileURLWithPath: "/tmp/临时 #B %.pdf")]
         func background() -> NSMenu {
             WinifyFinder.menu(settings, background: true, target: target, board: board)!
         }
@@ -594,6 +594,23 @@ enum AutoQuitTests {
         precondition(background().item(withTitle: "粘贴") == nil)
         precondition(selection(folder: true).item(withTitle: "粘贴") == nil)
         board.clearContents()
+        let old = URL(fileURLWithPath: "/tmp/unrelated.txt")
+        precondition(board.writeObjects([old as NSURL]))
+        let original = board.changeCount
+        let backgroundRequest = FolderRequest(purpose: .finderCopy, folders: [], selection: [urls[1]])
+        var backgroundCopy = FinderKeys.Capture.menu(backgroundRequest, before: original)!
+        let copied = backgroundCopy.writeMenuSelection(to: board)
+        precondition(copied == board.changeCount && copied != original)
+        precondition(board.string(forType: .string) == "临时 #B %.pdf")
+        precondition(FinderKeys.matchesSelection([urls[1]], on: board))
+        precondition(!FinderKeys.matchesSelection([old], on: board))
+        precondition(backgroundCopy.writeMenuSelection(to: board) == nil && board.changeCount == copied)
+        precondition(FinderKeys.Capture.menu(.init(purpose: .finderCut, folders: [], selection: []),
+                                             before: board.changeCount) == nil)
+        precondition(FinderKeys.Capture.menu(.init(purpose: .finderCopy, folders: [],
+                                      selection: [old, URL(string: "https://example.org/")!]),
+                                      before: board.changeCount) == nil)
+        print("PASS  contextual copy uses the exact background file and rejects stale or invalid requests")
         let before = board.changeCount
         let cutRequest = FolderRequest(purpose: .finderCut, folders: [], pasteboardCount: before, selection: urls)
         var cut = FinderKeys.Capture.menu(cutRequest, before: before)!
@@ -601,9 +618,10 @@ enum AutoQuitTests {
         var wrong = FinderKeys.Capture(before: before, selection: [urls[0]])
         let menuCopy = FinderKeys.Capture.menu(.init(purpose: .finderCopy, folders: [], selection: urls), before: before)!
         precondition(cut.confirmedCount(on: board) == nil)
-        board.clearContents()
-        precondition(board.writeObjects(urls as [NSURL]))
-        let count = board.changeCount
+        guard let count = cut.writeMenuSelection(to: board) else { fatalError("Missing menu cut") }
+        precondition(count == board.changeCount && FinderKeys.matchesSelection(urls, on: board))
+        precondition(board.pasteboardItems?.compactMap { $0.string(forType: .string) } == urls.map(\.lastPathComponent))
+        precondition(FinderKeys.pasteCommand(count: count, cutCount: copied) == .paste)
         for capture in [cut, keyboardCut, menuCopy] {
             var current = capture
             let confirmed = current.confirmedCount(on: board)
@@ -619,7 +637,6 @@ enum AutoQuitTests {
             }
         }
         precondition(cut.cutting && keyboardCut.cutting && !menuCopy.cutting)
-        precondition(cut.fromMenu && !keyboardCut.fromMenu)
         let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first!
         let desktopTarget = FinderKeys.Target(.init(purpose: .finderPaste, folders: [desktop],
                                                     pasteboardCount: count, menuUptime: 1))!

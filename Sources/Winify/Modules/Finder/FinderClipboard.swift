@@ -1,6 +1,6 @@
 import AppKit
 
-// Inspect only the advertised types. Finder owns the pasteboard contents.
+// Menu visibility only needs advertised types, never the actual file contents.
 enum FinderClipboard {
     static func containsFiles(_ types: [NSPasteboard.PasteboardType]) -> Bool {
         types.contains(.fileURL) || types.contains(.init("NSFilenamesPboardType")) ||
