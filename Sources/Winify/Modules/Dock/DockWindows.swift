@@ -177,6 +177,16 @@ struct DockWindows {
         }
     }
 
+    // An AX press can succeed even when the app cancels closing a document.
+    // Only remove a row once its original window is absent from AXWindows.
+    func openIndices() -> Set<Int>? {
+        if app.isTerminated { return [] }
+        guard let current = Self.batch(root, [kAXWindowsAttribute])?.first as? [AXUIElement] else { return nil }
+        return Set(windows.indices.filter { index in
+            current.contains { CFEqual(windows[index].element, $0) }
+        })
+    }
+
     // Revalidate the exact window. Never send a shortcut to whichever window
     // happens to be frontmost, or retry a press after a messaging timeout.
     private func close(index: Int) {

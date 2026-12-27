@@ -290,7 +290,7 @@ private final class DockTap {
             if self.picker?.keepsOpen(at: current.down.location, flags: current.down.flags) == true { return }
             self.picker?.dismiss()
             let ordered = self.order(for: hit.app).arrange(hit)
-            let list = DockPicker(ordered)
+            let list = DockPicker(ordered, worker: self.worker)
             self.picker = list
             list.show { [weak self, weak list] selected in
                 guard let self, self.picker === list else { return }

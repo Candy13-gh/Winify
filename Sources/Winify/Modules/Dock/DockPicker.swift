@@ -38,12 +38,20 @@ final class DockPicker {
 
     let panel: NSPanel
     private let target: DockWindows
+    private let worker: DispatchQueue
+    private var placement: DockPlacement?
+    private var screenFrame = CGRect.zero
+    private var priorFrame: CGRect?
+    private(set) var visibleIndices: [Int]
+    private var closing = Set<Int>()
     private var completion: ((DockSelection?) -> Void)?
     private var monitors: [Any] = []
     private var timer: Timer?
     private var leftAt: TimeInterval?
 
-    init(_ target: DockWindows) {
+    init(_ target: DockWindows, worker: DispatchQueue = .global(qos: .userInitiated)) {
+        self.worker = worker
+        visibleIndices = Array(target.windows.indices)
         self.target = target
         panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                         backing: .buffered, defer: false)
@@ -70,7 +78,7 @@ final class DockPicker {
         let icon = WindowLayout.convert(target.icon, primaryTop: top)
         guard let screen = screens.first(where: { $0.frame.contains(CGPoint(x: icon.midX, y: icon.midY)) })
         else { completion(nil); return }
-        let placement = configure(icon: icon, screen: screen.visibleFrame, completion: completion)
+        configure(icon: icon, screen: screen.visibleFrame, completion: completion)
         panel.orderFrontRegardless()
 
         let events: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]
@@ -88,7 +96,7 @@ final class DockPicker {
 
         // Track only while open. Crossing to another tile must not eat its click.
         let watch = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
-            self?.track(NSEvent.mouseLocation, placement: placement)
+            self?.track(NSEvent.mouseLocation)
         }
         RunLoop.main.add(watch, forMode: .common)
         timer = watch
@@ -98,16 +106,33 @@ final class DockPicker {
     func configure(icon: CGRect, screen: CGRect, hoveredRow: Int? = nil,
                    completion: @escaping (DockSelection?) -> Void = { _ in }) -> DockPlacement {
         self.completion = completion
+        screenFrame = screen
+        return render(icon: icon, hoveredRow: hoveredRow)
+    }
+
+    @discardableResult
+    private func render(icon: CGRect, hoveredRow: Int? = nil) -> DockPlacement {
+        // Capture the mapping for this view. A delayed click must never be
+        // redirected to the row that shifted into a closed window's place.
+        let indices = visibleIndices
+        let windows = indices.map { target.windows[$0] }
         let title = DockWindows.title(target.dockTitle, bundle: target.app.bundleURL, appName: target.app.localizedName)
-        let labels = Self.labels(target.windows.map(\.title))
-        let size = DockMetrics.body(title: title, labels: labels)
-        let placement = DockPlacement(icon: icon, screen: screen, body: size)
+        let labels = Self.labels(windows.map(\.title))
+        var size = DockMetrics.body(title: title, labels: labels)
+        if let placement {
+            size.width = placement.frame.width - (placement.edge == .bottom ? 0 : DockPlacement.tip)
+        }
+        let placement = DockPlacement(icon: icon, screen: screenFrame, body: size)
+        self.placement = placement
         let dark = panel.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let list = DockList(title: title, appIcon: WindowAppIcon.image(for: target.app),
-                            labels: labels, windows: target.windows,
+                            labels: labels, windows: windows,
                             placement: placement, ink: Color(white: dark ? 0.96 : 0.12),
                             hovered: hoveredRow) { [weak self] selection in
-            self?.dismiss(selection)
+            switch selection {
+            case .activate(let row): self?.dismiss(.activate(indices[row]))
+            case .close(let row): self?.close(indices[row])
+            }
         }
         panel.setFrame(placement.frame, display: false)
         let content = DockHostingView(rootView: list)
@@ -174,12 +199,55 @@ final class DockPicker {
     }
     #endif
 
-    func track(_ point: CGPoint, placement: DockPlacement) {
-        guard !target.app.isTerminated, panel.isVisible else { dismiss(); return }
+    private func close(_ index: Int) {
+        guard panel.isVisible, visibleIndices.contains(index), closing.insert(index).inserted else { return }
+        worker.async { [weak self, target] in
+            target.perform(.close(index))
+            DispatchQueue.main.async { [weak self] in
+                self?.closing.remove(index)
+                self?.refreshAfterClose(index, attempt: 0)
+            }
+        }
+    }
+
+    // Some apps animate the close or briefly keep the old AX window alive.
+    // Retry the read only, never the press.
+    private func refreshAfterClose(_ index: Int, attempt: Int) {
+        guard panel.isVisible, visibleIndices.contains(index) else { return }
+        worker.async { [weak self, target] in
+            let open = target.openIndices()
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.panel.isVisible, let placement = self.placement else { return }
+                if let open {
+                    let remaining = self.visibleIndices.filter(open.contains)
+                    if remaining != self.visibleIndices {
+                        self.visibleIndices = remaining
+                        guard !remaining.isEmpty else { self.dismiss(); return }
+                        self.priorFrame = placement.frame
+                        self.render(icon: placement.icon)
+                    }
+                }
+                if self.visibleIndices.contains(index), attempt < 5 {
+                    let delay = 0.08 * Double(1 << attempt)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                        self?.refreshAfterClose(index, attempt: attempt + 1)
+                    }
+                }
+            }
+        }
+    }
+
+    func track(_ point: CGPoint) {
+        guard !target.app.isTerminated, panel.isVisible, let placement else { dismiss(); return }
         switch placement.region(point) {
-        case .inside: leftAt = nil
+        case .inside:
+            priorFrame = nil
+            leftAt = nil
         case .otherTile: dismiss()
         case .outside:
+            // Shrinking away from a stationary pointer is not a mouse exit.
+            if priorFrame?.contains(point) == true { leftAt = nil; return }
+            priorFrame = nil
             let now = ProcessInfo.processInfo.systemUptime
             if let leftAt {
                 if now - leftAt > 0.16 { dismiss() }

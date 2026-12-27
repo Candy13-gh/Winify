@@ -19,10 +19,14 @@ enum AutoQuitTests {
         if CommandLine.arguments.contains("--manual-zoom") || CommandLine.arguments.contains("--dock-windows") {
             let app = NSApplication.shared
             app.setActivationPolicy(.accessory)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                if CommandLine.arguments.contains("--dock-windows") { checkDockWindows() }
-                else { checkManualZoom() }
-                app.terminate(nil)
+            // Pumping test windows must also service main-queue callbacks from
+            // the Dock worker. A main-queue block cannot re-enter that queue.
+            Timer.scheduledTimer(withTimeInterval: 0.35, repeats: false) { _ in
+                MainActor.assumeIsolated {
+                    if CommandLine.arguments.contains("--dock-windows") { checkDockWindows() }
+                    else { checkManualZoom() }
+                    app.terminate(nil)
+                }
             }
             app.run()
             return

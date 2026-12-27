@@ -270,10 +270,10 @@ extension AutoQuitTests {
                 preview.dismiss()
             }
         }
-        picker.track(CGPoint(x: icon.midX, y: icon.midY), placement: layout)
-        picker.track(CGPoint(x: panel.frame.midX, y: panel.frame.midY), placement: layout)
+        picker.track(CGPoint(x: icon.midX, y: icon.midY))
+        picker.track(CGPoint(x: panel.frame.midX, y: panel.frame.midY))
         precondition(panel.isVisible)
-        picker.track(CGPoint(x: icon.maxX + 15, y: icon.midY), placement: layout)
+        picker.track(CGPoint(x: icon.maxX + 15, y: icon.midY))
         precondition(!panel.isVisible, "Moving to the next tile must close the list immediately")
         precondition(!picker.keepsOpen(at: tileCenter, flags: []))
         print("PASS  repeat ignores only plain clicks on the currently open tile")
@@ -329,21 +329,21 @@ extension AutoQuitTests {
         precondition(!second.isMiniaturized && second.isKeyWindow && !first.isKeyWindow)
         print("PASS  switcher finds and restores the exact minimized window in a multi-window app")
 
-        func clickClose(_ snapshot: DockWindows, index: Int, beforeClick: () -> Void = {}) {
-            let picker = DockPicker(snapshot)
-            var selection: DockSelection?
-            let frame = picker.configure(icon: icon, screen: screen, hoveredRow: index) { selection = $0 }.frame
+        func clickClose(_ picker: DockPicker, index: Int, beforeClick: () -> Void = {}) {
+            let frame = picker.configure(icon: icon, screen: screen, hoveredRow: index) { selection in
+                precondition(selection == nil, "Close must never activate a window")
+            }.frame
             picker.panel.alphaValue = 0
-            picker.panel.orderFrontRegardless()
+            if !picker.panel.isVisible { picker.panel.orderFrontRegardless() }
             pump()
             beforeClick()
             let x = frame.width - DockMetrics.inset - DockMetrics.closeInset - DockMetrics.closeTarget / 2
             let y = frame.height - DockMetrics.inset - (CGFloat(index) + 0.5) * DockMetrics.line
             click(CGPoint(x: x, y: y), in: picker.panel)
-            precondition(selection == .close(index) && !picker.panel.isVisible, "Red light must close, not activate")
-            snapshot.perform(selection!)
             pump()
         }
+        second.miniaturize(nil)
+        pump()
         let third = newWindow(first.title)
         defer { third.close() }
         pump()
@@ -359,25 +359,41 @@ extension AutoQuitTests {
         }
         let cancel = CancelClose()
         third.delegate = cancel
-        clickClose(duplicate, index: 0) {
+        // In-process AX calls invoke AppKit directly on the caller's thread.
+        // Real Dock targets are external processes using the Dock worker.
+        let live = DockPicker(duplicate, worker: .main)
+        clickClose(live, index: 0) {
             first.makeKeyAndOrderFront(nil)
             pump()
         }
         precondition(cancel.requests == 1 && third.isVisible && first.isVisible)
         print("PASS  red light respects native cancellation after focus changes")
         third.delegate = nil
-        clickClose(duplicate, index: 0)
-        precondition(first.isVisible && second.isVisible && !third.isVisible, "Must target the exact background window")
+        precondition(live.panel.isVisible && live.visibleIndices == [0, 1, 2])
+        let originalFrame = live.panel.frame
+        clickClose(live, index: 0)
+        precondition(live.panel.isVisible && live.visibleIndices == [1, 2])
+        precondition(live.panel.frame.width == originalFrame.width && live.panel.frame.minY == originalFrame.minY)
+        let above = CGPoint(x: originalFrame.midX, y: originalFrame.maxY - 15)
+        live.track(above)
+        pump()
+        live.track(above)
+        precondition(live.panel.isVisible && !live.panel.frame.contains(above))
+        print("PASS  picker remains open when removing the top row leaves the pointer outside")
+        precondition(first.isVisible && second.isMiniaturized && !third.isVisible, "Must target the exact background window")
         duplicate.perform(.close(0))
         pump()
-        precondition(first.isVisible && second.isVisible)
+        precondition(first.isVisible && second.isMiniaturized)
         print("PASS  red light closes only the targeted same-title background window and ignores stale clicks")
-        second.miniaturize(nil)
-        pump()
-        let reduced = order.arrange(inspect(.choose))
-        precondition(reduced.windows.count == 2 && reduced.windows[0].minimized)
-        clickClose(reduced, index: 0)
+        // The picker itself is an extra AX window in this process. Verify
+        // the surviving row against the original snapshot used for clicks.
+        precondition(second.isMiniaturized && duplicate.windows[live.visibleIndices[0]].minimized)
+        clickClose(live, index: 0)
         precondition(first.isVisible && !second.isVisible && !second.isMiniaturized)
-        print("PASS  red light closes the minimized test window")
+        precondition(live.panel.isVisible && live.visibleIndices == [2])
+        print("PASS  red light closes the minimized test window and keeps the last row visible")
+        clickClose(live, index: 0)
+        precondition(!first.isVisible && !live.panel.isVisible)
+        print("PASS  picker dismisses only after the final window closes")
     }
 }
