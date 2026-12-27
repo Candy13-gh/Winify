@@ -69,14 +69,15 @@ enum FinderMove {
     // A missing AXDocument is not a conflicting directory. Only accept the
     // signed Finder Sync target during the original, uninterrupted menu action.
     static func acceptsContext(identifier: String?, document: Any?, folder: URL, selected: Bool,
-                               uninterrupted: Bool, requireDesktop: Bool = false) -> Bool {
+                               uninterrupted: Bool) -> Bool {
         guard uninterrupted, local(folder), folder.standardizedFileURL.path != "/" else { return false }
         if let current = destination(identifier: identifier, document: document) {
             return matchesContext(current, folder: folder, selected: selected)
         }
-        // A pending move to the desktop must not land in the original
-        // window merely because Finder has hidden its document URL.
-        return !requireDesktop && identifier == "FinderWindow" && (document == nil || (document as? String) == "")
+        // Both Paste and Move can land in the source window when Finder
+        // opens a desktop context menu without changing keyboard focus.
+        guard selected || !isDesktop(folder) else { return false }
+        return identifier == "FinderWindow" && (document == nil || (document as? String) == "")
     }
 
     private static func uninterrupted(since time: TimeInterval) -> Bool {
@@ -107,12 +108,11 @@ enum FinderMove {
             return CFEqual(element, other.element)
         }
 
-        func accepts(_ folder: URL, selected: Bool, since time: TimeInterval, requireDesktop: Bool) -> Bool {
+        func accepts(_ folder: URL, selected: Bool, since time: TimeInterval) -> Bool {
             let identifier = desktop ? "Desktop" : attribute(element, kAXIdentifierAttribute) as? String
             let document = desktop ? nil : attribute(element, kAXDocumentAttribute)
             return acceptsContext(identifier: identifier, document: document, folder: folder,
-                                  selected: selected, uninterrupted: uninterrupted(since: time),
-                                  requireDesktop: requireDesktop)
+                                  selected: selected, uninterrupted: uninterrupted(since: time))
         }
     }
 

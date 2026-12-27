@@ -228,7 +228,8 @@ final class FinderKeys {
         // Wait for it on both ends of a cut, before inspecting the file view.
         let menuCut = action == .copy && pending?.cutting == true && pending?.fromMenu == true
         let menuMove = action == .move && target != nil
-        let delay = attempt == 0 ? (menuCut || menuMove ? 0.08 : 0) : 0.03
+        let desktopPaste = target?.isDesktopBackground == true
+        let delay = attempt == 0 ? (menuCut || menuMove || desktopPaste ? 0.08 : 0) : 0.03
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self, self.ticket == token, let root = self.root, let app = self.app else { return }
             @MainActor func stopRequest(_ reason: String) {
@@ -238,7 +239,7 @@ final class FinderKeys {
                 FinderNotice.show(action == .copy ? "无法复制" : "无法粘贴", reason)
             }
             @MainActor func waitForFocus(_ reason: String) {
-                guard attempt < (menuMove && target?.isDesktopBackground == true ? 12 : 5) else { return stopRequest(reason) }
+                guard attempt < (desktopPaste ? 12 : 5) else { return stopRequest(reason) }
                 self.request(action, count: count, target: target, token: token,
                              keyboardView: keyboardView, attempt: attempt + 1)
             }
@@ -251,16 +252,15 @@ final class FinderKeys {
             let isKeyboardPaste = action != .copy && target == nil
             func matchesTarget(_ view: FinderMove.FileView) -> Bool {
                 guard let target else { return keyboardView?.matches(view) ?? true }
-                return view.accepts(target.folder, selected: target.selected, since: target.menuUptime,
-                                    requireDesktop: menuMove && target.isDesktopBackground)
+                return view.accepts(target.folder, selected: target.selected, since: target.menuUptime)
             }
             let item = action.usesEditMenu ? FinderMove.command(action, in: root) : nil
             guard self.ticket == token else { return }
             guard let view = self.focusedFileView(pasting: isKeyboardPaste) else { return waitForFocus(lostFocus) }
             guard matchesTarget(view) else {
-                // The source window can stay focused after a contextual cut.
+                // The source window can stay focused when right-clicking the desktop.
                 // Recheck focus on the next turn, never replay a sent move.
-                if attempt == 1, menuMove, var target, target.isDesktopBackground, !view.desktop,
+                if attempt == 1, desktopPaste, var target, !view.desktop,
                    let point = target.desktopPoint, NSPasteboard.general.changeCount == count,
                    FinderMove.focusDesktop(at: point, finder: app, since: target.menuUptime, marker: self.marker) {
                     // The focus click itself is a leftMouseDown. Re-arm the

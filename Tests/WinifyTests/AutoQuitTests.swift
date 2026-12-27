@@ -505,13 +505,9 @@ enum AutoQuitTests {
             FinderMove.acceptsContext(identifier: id, document: document, folder: desktop,
                                       selected: false, uninterrupted: fresh)
         }
-        precondition(desktopPaste("FinderWindow", nil))
-        precondition(!FinderMove.acceptsContext(identifier: "FinderWindow", document: nil, folder: desktop,
-                                                selected: false, uninterrupted: true, requireDesktop: true))
-        precondition(FinderMove.acceptsContext(identifier: "Desktop", document: nil, folder: desktop,
-                                               selected: false, uninterrupted: true, requireDesktop: true))
-        precondition(FinderMove.acceptsContext(identifier: "FinderWindow", document: desktop.absoluteString,
-                                               folder: desktop, selected: false, uninterrupted: true, requireDesktop: true))
+        precondition(!desktopPaste("FinderWindow", nil))
+        precondition(!desktopPaste("FinderWindow", ""))
+        precondition(!desktopPaste("FinderWindow", "/"))
         precondition(!desktopPaste("FinderWindow", nil, fresh: false))
         precondition(!desktopPaste("FinderWindow", destination.absoluteString))
         precondition(desktopPaste("Desktop", nil))
@@ -524,7 +520,7 @@ enum AutoQuitTests {
         print("PASS  Finder desktop recognized by AXWindows membership without a Desktop identifier")
         precondition(desktopPaste("FinderWindow", desktop.absoluteString))
         precondition(!desktopPaste("Desktop", nil, fresh: false))
-        print("PASS  menu cut to desktop rejects unknown folders and accepts desktop without AXDocument")
+        print("PASS  desktop paste and move reject unknown folders and accept desktop without AXDocument")
         precondition(!accepts(nil, id: "InfoWindow") && !accepts(nil, id: nil))
         precondition(!accepts("file://remote/Users/Test/Folder%20A/") && !accepts("invalid"))
         print("PASS  same-directory menu paste with missing AXDocument, stale requests and conflicting paths")
