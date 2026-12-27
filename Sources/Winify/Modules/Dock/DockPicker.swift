@@ -8,14 +8,15 @@ enum DockMetrics {
     static let inset: CGFloat = 5
     static let padding: CGFloat = 9
     static let separator: CGFloat = 1
+    static let iconSpacing: CGFloat = 6
     static let radius: CGFloat = line / 2
     static let maxRows = 10
 
-    static func body(title: String, labels: [String], minimized: [Bool]) -> CGSize {
+    static func body(title: String, labels: [String]) -> CGSize {
         func width(_ text: String) -> CGFloat {
             (text as NSString).size(withAttributes: [.font: font]).width
         }
-        let longest = labels.indices.map { width(labels[$0]) + (minimized[$0] ? 22 : 0) }.max() ?? 0
+        let longest = labels.map { width($0) + WindowAppIcon.Size.compact.rawValue + iconSpacing }.max() ?? 0
         let content = max(width(title), longest)
         return CGSize(width: min(360, max(146, ceil(content) + 2 * (padding + inset))),
                       height: inset + line * CGFloat(min(labels.count, maxRows) + 1) + separator)
@@ -97,10 +98,11 @@ final class DockPicker {
         let title = DockWindows.title(target.dockTitle, bundle: target.app.bundleURL, appName: target.app.localizedName)
         let labels = Self.labels(target.windows.map(\.title))
         let minimized = target.windows.map(\.minimized)
-        let size = DockMetrics.body(title: title, labels: labels, minimized: minimized)
+        let size = DockMetrics.body(title: title, labels: labels)
         let placement = DockPlacement(icon: icon, screen: screen, body: size)
         let dark = panel.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let list = DockList(title: title, labels: labels, minimized: minimized,
+        let list = DockList(title: title, appIcon: WindowAppIcon.image(for: target.app),
+                            labels: labels, minimized: minimized,
                             placement: placement, ink: Color(white: dark ? 0.96 : 0.12)) { [weak self] index in
             self?.dismiss(index)
         }
@@ -288,6 +290,7 @@ private struct DockBubble: Shape {
 
 private struct DockList: View {
     let title: String
+    let appIcon: NSImage
     let labels: [String]
     let minimized: [Bool]
     let placement: DockPlacement
@@ -349,10 +352,9 @@ private struct DockList: View {
         VStack(spacing: 0) {
             ForEach(labels.indices, id: \.self) { index in
                 Button { select(index) } label: {
-                    HStack(spacing: 5) {
-                        if minimized[index] {
-                            Image(systemName: "minus.square").accessibilityLabel("已最小化")
-                        }
+                    HStack(spacing: DockMetrics.iconSpacing) {
+                        WindowAppIcon(image: appIcon, size: .compact, minimized: minimized[index])
+                            .fixedSize()
                         Text(verbatim: labels[index]).lineLimit(1).truncationMode(.middle)
                     }
                     .font(Font(DockMetrics.font))

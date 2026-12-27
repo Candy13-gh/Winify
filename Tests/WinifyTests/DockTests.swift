@@ -50,12 +50,13 @@ extension AutoQuitTests {
         precondition(DockPicker.labels([" ", "file", "file", "a\nb"]) == ["窗口 1", "file（2）", "file（3）", "a b"])
         let title = "Visual Studio Code"
         let sample = ["欢迎 — Demo (工作区)", "欢迎 — Docs (工作区)"]
-        let normal = DockMetrics.body(title: title, labels: sample, minimized: [false, false])
-        let marked = DockMetrics.body(title: title, labels: sample, minimized: [true, true])
+        let normal = DockMetrics.body(title: title, labels: sample)
+        let longest = sample.map { ($0 as NSString).size(withAttributes: [.font: DockMetrics.font]).width }.max()!
         precondition(DockMetrics.font.pointSize == 14 && DockMetrics.line == 26)
-        precondition(normal.height == 84 && marked.width == normal.width + 22)
-        precondition(DockMetrics.body(title: title, labels: [], minimized: []).width >= 146)
-        print("PASS  Dock 14 pt caption, 26 pt row rhythm and width reserved for minimized marks")
+        precondition(normal.height == 84 && normal.width == ceil(longest) + 22 + 2 * (DockMetrics.padding + DockMetrics.inset))
+        precondition(DockMetrics.body(title: "访达", labels: ["SD", "Winify"]).width == 146)
+        precondition(DockMetrics.body(title: title, labels: [String(repeating: "宽", count: 80)]).width == 360)
+        print("PASS  Dock 14 pt caption, 26 pt rows and fixed icon column within width limits")
         let bundle = URL(fileURLWithPath: "/Applications/Visual Studio Code.app")
         precondition(DockWindows.title("Visual Studio Code", bundle: nil, appName: "Code") == "Visual Studio Code")
         precondition(DockWindows.title("  ", bundle: bundle, appName: "Code") == "Visual Studio Code")
@@ -243,6 +244,23 @@ extension AutoQuitTests {
         pump()
         try! capture(dark.panel, "dock-callout-dark", .darkAqua)
         dark.dismiss()
+        // Use synthetic titles with a real app icon, without querying Finder windows.
+        if let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first {
+            let sample = DockWindows(app: finder, root: group.root, icon: tile, windows: [
+                .init(element: group.windows[0].element, title: "SD", minimized: false),
+                .init(element: group.windows[1].element, title: "Winify", minimized: true)
+            ], action: .choose, dockTitle: "访达")
+            let preview = DockPicker(sample)
+            preview.panel.alphaValue = 0
+            for (appearance, name) in [(NSAppearance.Name.aqua, "dock-icons"), (.darkAqua, "dock-icons-dark")] {
+                preview.panel.appearance = NSAppearance(named: appearance)
+                let placement = preview.configure(icon: icon, screen: screen)
+                precondition(placement.frame.size == CGSize(width: 146, height: 84 + DockPlacement.tip))
+                preview.panel.orderFrontRegardless()
+                try! capture(preview.panel, name, appearance)
+                preview.dismiss()
+            }
+        }
         picker.track(CGPoint(x: icon.midX, y: icon.midY), placement: layout)
         picker.track(CGPoint(x: panel.frame.midX, y: panel.frame.midY), placement: layout)
         precondition(panel.isVisible)
@@ -259,7 +277,8 @@ extension AutoQuitTests {
         other.panel.orderFrontRegardless()
         pump()
         let center = DockMetrics.inset + (CGFloat(index) + 0.5) * DockMetrics.line
-        let row = CGPoint(x: 80, y: view.frame.height - center)
+        // The app icon is part of the row's click target.
+        let row = CGPoint(x: DockMetrics.inset + DockMetrics.padding + 8, y: view.frame.height - center)
         for type in [NSEvent.EventType.leftMouseUp, .leftMouseDown] {
             let event = NSEvent.mouseEvent(with: type, location: row, modifierFlags: [],
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: other.panel.windowNumber,

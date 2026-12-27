@@ -39,7 +39,7 @@ final class SwitchPanel {
             let pid = app.processIdentifier
             let name = names[pid] ?? DockWindows.title(nil, bundle: app.bundleURL, appName: app.localizedName)
             names[pid] = name
-            return Item(icon: app.icon ?? NSWorkspace.shared.icon(forFile: "/Applications"),
+            return Item(icon: WindowAppIcon.image(for: app),
                         name: name, title: labels[index], minimized: window.minimized)
         }
         self.init(items: items, choose: choose)
@@ -133,15 +133,7 @@ private struct SwitchList: View {
                     let item = items[index]
                     Button { choose(index) } label: {
                         VStack(spacing: 4) {
-                            Image(nsImage: item.icon).resizable().interpolation(.high).frame(width: 58, height: 58)
-                                .overlay(alignment: .bottomTrailing) {
-                                    if item.minimized {
-                                        Circle().fill(Color(white: 0.34)).frame(width: 18, height: 18)
-                                            .overlay(Circle().strokeBorder(.white.opacity(0.8), lineWidth: 1))
-                                            .overlay(Capsule().fill(.white).frame(width: 9, height: 2))
-                                            .accessibilityLabel("已最小化")
-                                    }
-                                }
+                            WindowAppIcon(image: item.icon, size: .large, minimized: item.minimized)
                             Text(verbatim: item.title).font(.system(size: 13, weight: .medium))
                                 .lineLimit(1).truncationMode(.middle).foregroundStyle(ink)
                             Text(verbatim: item.name).font(.system(size: 11)).foregroundStyle(ink.opacity(0.72)).lineLimit(1)
