@@ -478,6 +478,8 @@ enum AutoQuitTests {
         let tiff = bitmap.representation(using: .tiff, properties: [:])!
         let jpeg = bitmap.representation(using: .jpeg, properties: [:])!
         let values: [(NSPasteboard.PasteboardType, Data)] = [(.png, png), (.tiff, tiff), (.init("public.jpeg"), jpeg)]
+        var feedback: [FinderSound] = []
+        func record(_ sound: FinderSound) { feedback.append(sound) }
         for (index, entry) in values.enumerated() {
             board.clearContents()
             board.setData(entry.1, forType: entry.0)
@@ -485,7 +487,7 @@ enum AutoQuitTests {
             precondition(PasteContent.available(on: board) == .image)
             let count = board.changeCount
             guard let payload = PasteContent.read(from: board, count: count) else { fatalError("Missing image") }
-            let url = try payload.write(in: dir)
+            let url = try payload.write(in: dir, feedback: record)
             let bytes = try Data(contentsOf: url)
             precondition(bytes.starts(with: [137,80,78,71,13,10,26,10]))
             if index == 0 { precondition(bytes == png && url.lastPathComponent == "粘贴的图片.png") }
@@ -502,9 +504,14 @@ enum AutoQuitTests {
         }
         board.setData(Data([0]), forType: .png)
         let bad = PasteContent.read(from: board, count: board.changeCount)!
-        precondition((try? bad.write(in: dir)) == nil)
+        precondition((try? bad.write(in: dir, feedback: record)) == nil)
+        precondition(feedback == [.paste, .paste, .paste])
         let files = try FileManager.default.contentsOfDirectory(atPath: dir.path)
         precondition(files.count == 3)
+        let text = try PasteContent.Payload.text("Winify").write(in: dir, feedback: record)
+        precondition(FileManager.default.fileExists(atPath: text.path))
+        precondition(feedback == [.paste, .paste, .paste, .paste])
+        print("PASS  successful image and text pastes emit feedback, malformed images stay silent")
         board.clearContents()
         board.setData(png, forType: .png)
         board.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
@@ -645,17 +652,22 @@ enum AutoQuitTests {
         try Data([1]).write(to: a)
         try files.createDirectory(at: b, withIntermediateDirectories: false)
         try Data([2]).write(to: b.appendingPathComponent("child"))
-        try FileTransfer(sources: [a,b], folder: target, moving: false).run()
+        var feedback: [FinderSound] = []
+        func record(_ sound: FinderSound) { feedback.append(sound) }
+        try FileTransfer(sources: [a,b], folder: target, moving: false).run(feedback: record)
         precondition(files.fileExists(atPath: a.path) && files.fileExists(atPath: target.appendingPathComponent("B/child").path))
         do {
-            try FileTransfer(sources: [a,dir], folder: target, moving: true).run()
+            try FileTransfer(sources: [a,dir], folder: target, moving: true).run(feedback: record)
             fatalError("recursive paste allowed")
         } catch FileTransfer.Failure.recursive {}
-        try FileTransfer(sources: [a], folder: dir, moving: true).run()
+        try FileTransfer(sources: [a], folder: dir, moving: true).run(feedback: record)
         precondition(files.fileExists(atPath: a.path))
+        precondition(feedback == [.paste])
         try Data([3]).write(to: a)
-        let batch = try FileTransfer(sources: [a,b], folder: target, moving: true).run()
+        let batch = try FileTransfer(sources: [a,b], folder: target, moving: true).run(feedback: record)
         precondition(!files.fileExists(atPath: a.path) && !files.fileExists(atPath: b.path))
+        precondition(feedback == [.paste, .paste])
+        print("PASS  one sound per file paste batch, none for rejected or same-folder moves")
         let original = try Data(contentsOf: target.appendingPathComponent("A.txt"))
         let moved = try Data(contentsOf: target.appendingPathComponent("A (2).txt"))
         precondition(original == Data([1]) && moved == Data([3]))
@@ -672,7 +684,7 @@ enum AutoQuitTests {
         try MovedItem.restore(batch)
         let restored = try Data(contentsOf: a)
         precondition(restored == Data([3]) && files.fileExists(atPath: b.appendingPathComponent("child").path))
-        let replaced = try FileTransfer(sources: [a], folder: target, moving: true).run()
+        let replaced = try FileTransfer(sources: [a], folder: target, moving: true).run(feedback: record)
         let destination = replaced[0].target
         try files.moveItem(at: destination, to: target.appendingPathComponent("saved"))
         try Data([4]).write(to: destination)
@@ -700,8 +712,8 @@ enum AutoQuitTests {
         for invalid in [[], [FullDiskAccess.root], [a, a], [b, child]] {
             precondition((try? FileRemoval(invalid, permanent: true)) == nil)
         }
-        var sounds: [FileRemoval.Sound] = []
-        func record(_ sound: FileRemoval.Sound) { sounds.append(sound) }
+        var sounds: [FinderSound] = []
+        func record(_ sound: FinderSound) { sounds.append(sound) }
         let cancel = try FileRemoval([a, b], permanent: true)
         try cancel.run(confirmed: false, feedback: record)
         precondition(files.fileExists(atPath: a.path) && files.fileExists(atPath: child.path))

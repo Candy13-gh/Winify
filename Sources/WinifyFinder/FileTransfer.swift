@@ -15,7 +15,7 @@ struct FileTransfer {
         }
     }
 
-    @discardableResult func run() throws -> [MovedItem] {
+    @discardableResult func run(feedback: (FinderSound) -> Void) throws -> [MovedItem] {
         let files = FileManager.default
         guard folder.isFileURL, !sources.isEmpty else { throw Failure.invalid }
         let destination = folder.resolvingSymlinksInPath().standardizedFileURL
@@ -63,6 +63,8 @@ struct FileTransfer {
                                            identity: MovedItem.Identity(target)))
             } else { try files.copyItem(at: source, to: target) }
         }
+        // Moving within the same folder is a no-op.
+        if !moving || !moved.isEmpty { feedback(.paste) }
         return moved
     }
 }
@@ -180,7 +182,9 @@ struct MovedItem {
               !job.moving || isCut(count, urls: job.sources) else { return }
         cancelCut()
         lastMove = nil
-        let moved = try await Task.detached(priority: .userInitiated) { try job.run() }.value
+        let moved = try await Task.detached(priority: .userInitiated) {
+            try job.run(feedback: { $0.play() })
+        }.value
         if job.moving && board.changeCount == count { board.clearContents() }
         NSWorkspace.shared.noteFileSystemChanged(folder.path)
         guard !moved.isEmpty, let current, current === session else { return }

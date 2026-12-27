@@ -1,29 +1,8 @@
 import AppKit
-import AudioToolbox
 
 // Only the verified Finder extension supplies the selection. Freeze the
 // identities before confirmation and check again before touching any item.
 struct FileRemoval {
-    enum Sound: String {
-        case moveToTrash = "move to trash"
-        case emptyTrash = "empty trash"
-
-        var url: URL {
-            URL(fileURLWithPath: "/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/finder")
-                .appendingPathComponent(rawValue).appendingPathExtension("aif")
-        }
-
-        func play() {
-            // Leave the system's UI sound preference in control. Missing sound
-            // resources on a different macOS version must not fail a deletion.
-            var id: SystemSoundID = 0
-            guard AudioServicesCreateSystemSoundID(url as CFURL, &id) == noErr else { return }
-            AudioServicesPlaySystemSoundWithCompletion(id) { [id] in
-                AudioServicesDisposeSystemSoundID(id)
-            }
-        }
-    }
-
     enum Failure: LocalizedError {
         case invalid, changed
         var errorDescription: String? {
@@ -121,7 +100,7 @@ struct FileRemoval {
         return alert.runModal() == .alertSecondButtonReturn
     }
 
-    func run(confirmed: Bool, feedback: (Sound) -> Void, trash: (URL) throws -> Void = {
+    func run(confirmed: Bool, feedback: (FinderSound) -> Void, trash: (URL) throws -> Void = {
         try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
     }) throws {
         guard confirmed else { return }

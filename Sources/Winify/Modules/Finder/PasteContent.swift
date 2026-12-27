@@ -32,16 +32,19 @@ enum PasteContent {
     enum Payload: Sendable {
         case text(String), image(Data)
 
-        func write(in folder: URL) throws -> URL {
+        func write(in folder: URL, feedback: (FinderSound) -> Void) throws -> URL {
+            let file: URL
             switch self {
-            case .text(let text): return try NewFileType.saveText(text, in: folder)
-            case .image(let data): return try NewFileType.savePNG(PasteContent.png(data), in: folder)
+            case .text(let text): file = try NewFileType.saveText(text, in: folder)
+            case .image(let data): file = try NewFileType.savePNG(PasteContent.png(data), in: folder)
             }
+            feedback(.paste)
+            return file
         }
 
         func save(in folder: URL) async throws {
             try await Task.detached(priority: .userInitiated) {
-                _ = try write(in: folder)
+                _ = try write(in: folder, feedback: { $0.play() })
             }.value
             await MainActor.run { NSWorkspace.shared.noteFileSystemChanged(folder.path) }
         }
