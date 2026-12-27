@@ -125,7 +125,7 @@ enum AutoQuitTests {
         print("PASS  macOS 27 system probe, legacy path, missing and invalid probes are inconclusive")
         precondition(FolderRequest(purpose: .paste, folders: []).awaitingGrant)
         precondition(FolderRequest(purpose: .create, folders: []).awaitingGrant)
-        for kind in [FolderRequest.Purpose.finderMove, .registerUndo, .trash, .deleteImmediately, .reportError] {
+        for kind in [FolderRequest.Purpose.finderPaste, .finderMove, .registerUndo, .trash, .deleteImmediately, .reportError] {
             precondition(!FolderRequest(purpose: kind, folders: []).awaitingGrant)
         }
         print("PASS  extended wait only for grant replies")
@@ -443,10 +443,22 @@ enum AutoQuitTests {
         precondition(!delayed.observe(89, files: false))
         precondition(delayed.observe(89, files: true))
         let destination = URL(fileURLWithPath: "/Users/Test/Folder A", isDirectory: true)
-        precondition(FinderMove.matchesDestination("file:///Users/Test/Folder%20A/", folder: destination))
-        precondition(!FinderMove.matchesDestination("file:///Users/Test/", folder: destination))
-        precondition(!FinderMove.matchesDestination("file:///Users/Test/Folder%20AB/", folder: destination))
-        precondition(!FinderMove.matchesDestination(nil, folder: destination))
+        func matches(_ document: String?) -> Bool {
+            FinderMove.matchesDestination(FinderMove.destination(identifier: "FinderWindow", document: document),
+                                          folder: destination)
+        }
+        precondition(matches("file:///Users/Test/Folder%20A/"))
+        precondition(!matches("file:///Users/Test/") && !matches("file:///Users/Test/Folder%20AB/"))
+        precondition(!matches(nil) && !matches("file://remote/Users/Test/Folder%20A"))
+        let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first!
+        let focusedDesktop = FinderMove.destination(identifier: "Desktop", document: nil)
+        precondition(FinderMove.matchesDestination(focusedDesktop, folder: desktop))
+        precondition(!FinderMove.matchesDestination(focusedDesktop, folder: destination))
+        precondition(FinderMove.destination(identifier: "InfoWindow", document: destination.absoluteString) == nil)
+        precondition(FinderMove.Command.paste.matches(character: "v", modifiers: 0))
+        precondition(!FinderMove.Command.paste.matches(character: "V", modifiers: 2))
+        precondition(!FinderMove.Command.paste.matches(character: "C", modifiers: 0))
+        print("PASS  native paste matches the exact Finder folder or desktop and excludes Move")
         precondition(FinderMove.Command.move.matches(character: "v", modifiers: 2))
         precondition(!FinderMove.Command.move.matches(character: "V", modifiers: 0))
         precondition(FinderMove.Command.copy.matches(character: "c", modifiers: 0))

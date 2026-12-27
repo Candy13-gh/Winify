@@ -205,21 +205,24 @@ final class FinderKeys {
         return session.matches(count)
     }
 
-    // A contextual paste can target an unopened folder. Only the Finder
-    // window displaying the exact destination can perform this menu action.
-    func moveFromMenu(to folder: URL, count: Int) -> Bool {
-        guard !moving, pending == nil, let session, let root, app?.isActive == true,
-              isCut(count, in: session), let command = FinderMove.command(.move, in: root),
-              fileViewFocused(pasting: true), FinderMove.focused(on: folder, in: root),
+    // Finder's Paste owns localized copy names, conflict prompts and undo.
+    // Never send it to a different window or turn an expired cut into a copy.
+    func pasteFromMenu(to folder: URL, count: Int, moving moveFiles: Bool, sessionName: String) -> Bool {
+        guard !moving, pending == nil, let session, session.name == sessionName,
+              let root, app?.isActive == true, NSPasteboard.general.changeCount == count,
+              isCut(count, in: session) == moveFiles,
+              let command = FinderMove.command(moveFiles ? .move : .paste, in: root),
+              let view = focusedFileView(pasting: false),
+              FinderMove.matchesDestination(FinderMove.pasteDestination(in: view), folder: folder),
               app?.isActive == true, NSPasteboard.general.changeCount == count,
-              isCut(count, in: session) else { return false }
+              isCut(count, in: session) == moveFiles else { return false }
         let result = AXUIElementPerformAction(command, kAXPressAction as CFString)
-        // If Finder timed out it may already have started. Never run a second move.
+        // A timeout may mean Finder is showing a conflict dialog. Never replay.
         guard result == .success || result == .cannotComplete else { return false }
         localCut = nil
         lastMove = nil
-        if session.matches(count) { session.cancel() }
-        log.notice("Requested contextual move through Finder")
+        if moveFiles && session.matches(count) { session.cancel() }
+        log.notice("Requested native Finder paste, moving: \(moveFiles, privacy: .public)")
         return true
     }
 
@@ -328,6 +331,11 @@ final class FinderKeys {
             if !pasting && ["sidebar", "sidebaroutline", "pathbar"].contains(id?.lowercased() ?? "") { return nil }
             if ["AXDialog", "AXSystemDialog"].contains(fields[3] as? String ?? "") { return nil }
             roles.append(role)
+            // Finder can expose the desktop as a scroll area without an AXWindow.
+            if role == kAXScrollAreaRole && id == "Desktop" {
+                guard Self.handles(roles, window: id) else { return nil }
+                return (node as! AXUIElement)
+            }
             if role == kAXWindowRole || role == kAXApplicationRole {
                 guard Self.handles(roles, window: role == kAXWindowRole ? id : nil) else { return nil }
                 return (node as! AXUIElement)

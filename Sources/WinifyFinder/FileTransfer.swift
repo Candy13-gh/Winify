@@ -170,16 +170,18 @@ struct MovedItem {
         }
         let job = try transfer(to: folder)
         guard board.changeCount == count else { return }
-        if job.moving, board.name == .general, session != nil, FolderAccess.fullDiskAccess,
-           try await FolderAccess.requestFinderMove(to: folder, count: count) {
+        if board.name == .general, let current, FolderAccess.fullDiskAccess,
+           try await FolderAccess.requestFinderPaste(to: folder, count: count, moving: job.moving, session: current.name) {
             lastMove = nil
             return
         }
+        guard current === session, count == board.changeCount,
+              isCut(count, urls: job.sources) == job.moving else { return }
         let parents = Set(job.sources.map { $0.deletingLastPathComponent() })
         let grants = try await FolderAccess.grants(Array(parents.union([folder])), purpose: .paste)
         defer { withExtendedLifetime(grants) {} }
         guard current === session, count == board.changeCount,
-              !job.moving || isCut(count, urls: job.sources) else { return }
+              isCut(count, urls: job.sources) == job.moving else { return }
         cancelCut()
         lastMove = nil
         let moved = try await Task.detached(priority: .userInitiated) {

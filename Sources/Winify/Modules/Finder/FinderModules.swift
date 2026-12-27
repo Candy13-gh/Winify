@@ -161,12 +161,14 @@ final class FinderModules: ObservableObject {
                         return true
                     }
                     return queued ? FolderRequest.accepted : FolderRequest.declined
-                case .finderMove:
-                    guard request.folders.count == 1, let count = request.moveCount else {
+                case .finderPaste, .finderMove:
+                    guard request.folders.count == 1, let count = request.pasteboardCount,
+                          let name = request.sessionName else {
                         return FolderRequest.declined
                     }
                     let sent = DispatchQueue.main.sync { [weak self] in
-                        self?.keys.moveFromMenu(to: request.folders[0], count: count) == true
+                        self?.keys.pasteFromMenu(to: request.folders[0], count: count,
+                                                  moving: request.purpose == .finderMove, sessionName: name) == true
                     }
                     return sent ? FolderRequest.accepted : FolderRequest.declined
                 case .registerUndo:

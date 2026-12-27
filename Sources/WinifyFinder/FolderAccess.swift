@@ -41,8 +41,9 @@ enum FolderAccess {
         guard try await exchange(request) == FolderRequest.accepted else { throw GrantChannel.Failure.transfer }
     }
 
-    static func requestFinderMove(to folder: URL, count: Int) async throws -> Bool {
-        let request = FolderRequest(purpose: .finderMove, folders: [folder], moveCount: count)
+    static func requestFinderPaste(to folder: URL, count: Int, moving: Bool, session: String) async throws -> Bool {
+        let request = FolderRequest(purpose: moving ? .finderMove : .finderPaste, folders: [folder],
+                                    pasteboardCount: count, sessionName: session)
         let reply = try await exchange(request)
         if reply == FolderRequest.declined { return false }
         guard reply == FolderRequest.accepted else { throw GrantChannel.Failure.transfer }

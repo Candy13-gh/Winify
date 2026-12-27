@@ -4,12 +4,13 @@ import Carbon.HIToolbox
 
 enum FinderMove {
     enum Command {
-        case copy, move, undo
+        case copy, paste, move, undo
 
         func matches(character: String?, modifiers: Int?) -> Bool {
             // Command is implicit. Option distinguishes Move from Paste and Copy Path from Copy.
             switch self {
             case .copy: return character?.uppercased() == "C" && modifiers == 0
+            case .paste: return character?.uppercased() == "V" && modifiers == 0
             case .move: return character?.uppercased() == "V" && modifiers == 2
             case .undo: return character?.uppercased() == "Z" && modifiers == 0
             }
@@ -34,30 +35,24 @@ enum FinderMove {
         return nil
     }
 
-    static func matchesDestination(_ document: String?, folder: URL) -> Bool {
-        guard let document, let current = URL(string: document),
-              current.isFileURL, current.host?.isEmpty != false,
-              folder.isFileURL, folder.host?.isEmpty != false else { return false }
-        return current.standardizedFileURL.path == folder.standardizedFileURL.path
-    }
-
-    static func pasteDestination(in window: AXUIElement) -> URL? {
-        let id = attribute(window, kAXIdentifierAttribute) as? String
-        if id == "Desktop" {
+    static func destination(identifier: String?, document: String?) -> URL? {
+        if identifier == "Desktop" {
             return FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
         }
-        guard id == "FinderWindow", let document = attribute(window, kAXDocumentAttribute) as? String,
-              let url = URL(string: document), url.isFileURL, url.host?.isEmpty != false,
-              url.path != "/" else { return nil }
+        guard identifier == "FinderWindow", let document, let url = URL(string: document),
+              url.isFileURL, url.host?.isEmpty != false, url.standardizedFileURL.path != "/" else { return nil }
         return url
     }
 
-    static func focused(on folder: URL, in finder: AXUIElement) -> Bool {
-        guard let window = attribute(finder, kAXFocusedWindowAttribute),
-              CFGetTypeID(window) == AXUIElementGetTypeID() else { return false }
-        let focused = window as! AXUIElement
-        guard attribute(focused, kAXIdentifierAttribute) as? String == "FinderWindow" else { return false }
-        return matchesDestination(attribute(focused, kAXDocumentAttribute) as? String, folder: folder)
+    static func pasteDestination(in window: AXUIElement) -> URL? {
+        destination(identifier: attribute(window, kAXIdentifierAttribute) as? String,
+                    document: attribute(window, kAXDocumentAttribute) as? String)
+    }
+
+    static func matchesDestination(_ current: URL?, folder: URL) -> Bool {
+        guard let current, current.isFileURL, current.host?.isEmpty != false,
+              folder.isFileURL, folder.host?.isEmpty != false else { return false }
+        return current.standardizedFileURL.path == folder.standardizedFileURL.path
     }
 
     static func undoTitle(in finder: AXUIElement) -> String? {

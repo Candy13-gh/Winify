@@ -137,11 +137,11 @@ enum GrantChannel {
 }
 
 struct FolderRequest: Codable {
-    enum Purpose: String, Codable { case create, paste, finderMove, registerUndo, trash, deleteImmediately, reportError }
+    enum Purpose: String, Codable { case create, paste, finderPaste, finderMove, registerUndo, trash, deleteImmediately, reportError }
     let purpose: Purpose
     let folders: [URL]
     var undoToken: UUID? = nil
-    var moveCount: Int? = nil
+    var pasteboardCount: Int? = nil
     var selection: [URL]? = nil
     var sessionName: String? = nil
     var failure: OperationFailure? = nil
