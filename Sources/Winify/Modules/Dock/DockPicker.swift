@@ -58,9 +58,12 @@ final class DockPicker {
     private var completion: ((DockSelection?) -> Void)?
     private var monitors: [Any] = []
     private var timer: Timer?
-    private var leftAt: TimeInterval?
+    private let fadeDuration: TimeInterval
+    private var exit: (start: TimeInterval, alpha: CGFloat)?
 
-    init(_ target: DockWindows, worker: DispatchQueue = .global(qos: .userInitiated)) {
+    init(_ target: DockWindows, worker: DispatchQueue = .global(qos: .userInitiated),
+         reduceMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) {
+        fadeDuration = reduceMotion ? 0 : 0.15
         self.worker = worker
         visibleIndices = Array(target.windows.indices)
         self.target = target
@@ -255,21 +258,35 @@ final class DockPicker {
         }
     }
 
-    func track(_ point: CGPoint) {
+    private func cancelExit() {
+        guard let exit else { return }
+        panel.alphaValue = exit.alpha
+        self.exit = nil
+    }
+
+    // Drive the fade from the existing pointer timer. No delayed completion
+    // can hide the panel after the pointer returns or switches Dock tiles.
+    func track(_ point: CGPoint, now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         guard !target.app.isTerminated, panel.isVisible, let placement else { dismiss(); return }
         switch placement.region(point) {
         case .inside:
             priorFrame = nil
-            leftAt = nil
+            cancelExit()
         case .otherTile: dismiss()
         case .outside:
             // Shrinking away from a stationary pointer is not a mouse exit.
-            if priorFrame?.contains(point) == true { leftAt = nil; return }
+            if priorFrame?.contains(point) == true { cancelExit(); return }
             priorFrame = nil
-            let now = ProcessInfo.processInfo.systemUptime
-            if let leftAt {
-                if now - leftAt > 0.16 { dismiss() }
-            } else { leftAt = now }
+            guard let exit else {
+                // Keep the existing grace period for crossing the gap to the list.
+                exit = (now + 0.16, panel.alphaValue)
+                return
+            }
+            let elapsed = now - exit.start
+            guard elapsed > 0 else { return }
+            guard elapsed < fadeDuration else { dismiss(); return }
+            let t = elapsed / fadeDuration
+            panel.alphaValue = exit.alpha * (1 - t * t * (3 - 2 * t))
         }
     }
 
@@ -281,6 +298,7 @@ final class DockPicker {
         let done = completion
         completion = nil
         panel.orderOut(nil)
+        cancelExit()
         done?(selection)
     }
 }

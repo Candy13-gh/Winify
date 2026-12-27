@@ -287,6 +287,44 @@ extension AutoQuitTests {
         precondition(!picker.keepsOpen(at: tileCenter, flags: []))
         print("PASS  repeat ignores only plain clicks on the currently open tile")
         print("PASS  moving into callout keeps it open, another icon closes it immediately")
+        let outside = CGPoint(x: layout.frame.midX, y: layout.frame.maxY + 20)
+        let inside = CGPoint(x: layout.frame.midX, y: layout.frame.midY)
+        let nextTile = CGPoint(x: icon.maxX + 15, y: icon.midY)
+        for reduced in [false, true] {
+            let fading = DockPicker(group, reduceMotion: reduced)
+            let window = fading.panel
+            var dismissals = 0
+            fading.configure(icon: icon, screen: screen) { _ in dismissals += 1 }
+            window.alphaValue = 0.05
+            window.orderFrontRegardless()
+            let initial = window.alphaValue
+            fading.track(outside, now: 1)
+            fading.track(outside, now: 1.15)
+            precondition(window.isVisible && window.alphaValue == initial)
+            fading.track(outside, now: 1.235)
+            if reduced {
+                precondition(!window.isVisible && dismissals == 1)
+                print("PASS  Reduce Motion skips the Dock fade without removing the grace period")
+                continue
+            }
+            precondition(window.isVisible && abs(window.alphaValue / initial - 0.5) < 0.01)
+            fading.track(inside, now: 1.24)
+            fading.track(inside, now: 2)
+            precondition(window.isVisible && window.alphaValue == initial && dismissals == 0)
+            fading.track(outside, now: 3)
+            fading.track(outside, now: 3.22)
+            precondition(window.alphaValue < initial)
+            fading.track(nextTile, now: 3.23)
+            precondition(!window.isVisible && dismissals == 1)
+            fading.configure(icon: icon, screen: screen) { _ in dismissals += 1 }
+            window.orderFrontRegardless()
+            fading.track(outside, now: 4)
+            fading.track(outside, now: 4.30)
+            precondition(window.isVisible && window.alphaValue < initial * 0.1)
+            fading.track(outside, now: 4.32)
+            precondition(!window.isVisible && dismissals == 2 && window.alphaValue == initial)
+            print("PASS  natural Dock exit fades, re-entry cancels, another tile interrupts immediately")
+        }
         guard let index = group.windows.firstIndex(where: { $0.title == first.title }) else { fatalError() }
         let other = DockPicker(group)
         var selected: DockSelection?
