@@ -18,22 +18,25 @@ struct WindowAppIcon: View {
     }
 
     var body: some View {
-        Image(nsImage: image)
-            .renderingMode(.original)
-            .resizable().interpolation(.high)
-            .frame(width: size.rawValue, height: size.rawValue)
-            .accessibilityHidden(true)
-            .overlay(alignment: .bottomTrailing) {
-                if minimized {
-                    let compact = size == .compact
-                    let diameter: CGFloat = compact ? 10 : 18
-                    Circle().fill(Self.badgeFill)
-                        .frame(width: diameter, height: diameter)
-                        .overlay(Circle().strokeBorder(.white.opacity(0.8), lineWidth: 1))
-                        .overlay(Capsule().fill(Self.badgeInk).frame(width: diameter / 2, height: compact ? 1.5 : 2))
-                        .offset(x: compact ? 2 : 0, y: compact ? 2 : 0)
-                        .accessibilityLabel("已最小化")
+        if size == .compact && minimized {
+            minimizedMark(diameter: size.rawValue)
+        } else {
+            Image(nsImage: image)
+                .renderingMode(.original)
+                .resizable().interpolation(.high)
+                .frame(width: size.rawValue, height: size.rawValue)
+                .accessibilityHidden(true)
+                .overlay(alignment: .bottomTrailing) {
+                    if minimized { minimizedMark(diameter: 18) }
                 }
-            }
+        }
+    }
+
+    private func minimizedMark(diameter: CGFloat) -> some View {
+        Circle().fill(Self.badgeFill)
+            .frame(width: diameter, height: diameter)
+            .overlay(Circle().strokeBorder(.white.opacity(0.8), lineWidth: 1))
+            .overlay(Capsule().fill(Self.badgeInk).frame(width: diameter / 2, height: 2))
+            .accessibilityLabel("已最小化")
     }
 }
