@@ -700,33 +700,49 @@ enum AutoQuitTests {
         for invalid in [[], [FullDiskAccess.root], [a, a], [b, child]] {
             precondition((try? FileRemoval(invalid, permanent: true)) == nil)
         }
+        var sounds: [FileRemoval.Sound] = []
+        func record(_ sound: FileRemoval.Sound) { sounds.append(sound) }
         let cancel = try FileRemoval([a, b], permanent: true)
-        try cancel.run(confirmed: false)
+        try cancel.run(confirmed: false, feedback: record)
         precondition(files.fileExists(atPath: a.path) && files.fileExists(atPath: child.path))
         let normal = try FileRemoval([a], permanent: false)
-        try normal.run(confirmed: false) { _ in fatalError("cancelled trash request was executed") }
+        try normal.run(confirmed: false, feedback: record) { _ in fatalError("cancelled trash request was executed") }
         precondition(files.fileExists(atPath: a.path))
         do {
-            try normal.run(confirmed: true) { _ in throw CocoaError(.fileWriteNoPermission) }
+            try normal.run(confirmed: true, feedback: record) { _ in throw CocoaError(.fileWriteNoPermission) }
             fatalError("expected trash failure")
         } catch CocoaError.fileWriteNoPermission {}
+        let batch = try FileRemoval([a, b], permanent: false)
+        do {
+            try batch.run(confirmed: true, feedback: record) { item in
+                if item == b { throw CocoaError(.fileWriteNoPermission) }
+            }
+            fatalError("expected second trash request to fail")
+        } catch CocoaError.fileWriteNoPermission {}
+        precondition(sounds.isEmpty)
+        try batch.run(confirmed: true, feedback: record) { _ in }
+        precondition(sounds == [.moveToTrash])
+        sounds.removeAll()
         let bin = dir.appendingPathComponent("test-bin")
-        try normal.run(confirmed: true) { try files.moveItem(at: $0, to: bin) }
+        try normal.run(confirmed: true, feedback: record) { try files.moveItem(at: $0, to: bin) }
         precondition(files.fileExists(atPath: bin.path))
         try Data([3]).write(to: a)
         do {
-            try normal.run(confirmed: true) { _ in fatalError("replacement moved to trash") }
+            try normal.run(confirmed: true, feedback: record) { _ in fatalError("replacement moved to trash") }
             fatalError("expected replaced file to be rejected")
         } catch FileRemoval.Failure.changed {}
         do {
-            try cancel.run(confirmed: true)
+            try cancel.run(confirmed: true, feedback: record)
             fatalError("replaced file deleted")
         } catch FileRemoval.Failure.changed {}
         precondition(files.fileExists(atPath: a.path) && files.fileExists(atPath: child.path))
-        try FileRemoval([link], permanent: true).run(confirmed: true)
+        precondition(sounds == [.moveToTrash])
+        try FileRemoval([link], permanent: true).run(confirmed: true, feedback: record)
         precondition(!files.fileExists(atPath: link.path) && files.fileExists(atPath: child.path))
-        try FileRemoval([a, b], permanent: true).run(confirmed: true)
+        try FileRemoval([a, b], permanent: true).run(confirmed: true, feedback: record)
         precondition(!files.fileExists(atPath: a.path) && !files.fileExists(atPath: b.path))
+        precondition(sounds == [.moveToTrash, .emptyTrash, .emptyTrash])
+        print("PASS  one Finder sound per completed deletion batch, silence on cancellation and failure")
         print("PASS  trash failure, cancel, bulk deletion, replacements, symlinks, invalid paths")
     }
 
