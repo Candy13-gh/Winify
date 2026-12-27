@@ -132,7 +132,7 @@ struct FileRemoval {
 
 extension FinderModules {
     @MainActor func removeSelection(_ urls: [URL], permanent: Bool, sessionName: String) async {
-        guard canRemove(sessionName), !removalInProgress else { return }
+        guard acceptsOperation(sessionName), !removalInProgress else { return }
         removalInProgress = true
         let front = NSWorkspace.shared.frontmostApplication
         let finder = front?.bundleIdentifier == "com.apple.finder" ? front : nil
@@ -144,10 +144,9 @@ extension FinderModules {
             let job = try await Task.detached(priority: .userInitiated) {
                 try FileRemoval(urls, permanent: permanent)
             }.value
-            guard canRemove(sessionName) else { return }
+            guard acceptsOperation(sessionName) else { return }
             let confirmed = await job.confirmRemoval()
-            guard confirmed, canRemove(sessionName) else { return }
-            invalidatePaste()
+            guard confirmed, acceptsOperation(sessionName) else { return }
             try await Task.detached(priority: .userInitiated) {
                 try job.run(confirmed: confirmed, feedback: { $0.play() })
             }.value

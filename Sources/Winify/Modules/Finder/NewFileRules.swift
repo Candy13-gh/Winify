@@ -62,16 +62,6 @@ struct NewFileType: Codable, Identifiable, Equatable {
         return try Self.write(contents, named: "新建" + title, suffix: suffix, in: folder)
     }
 
-    static func saveText(_ text: String, in folder: URL) throws -> URL {
-        guard !text.isEmpty, folder.isFileURL else { throw CocoaError(.fileWriteInvalidFileName) }
-        return try write(Data(text.utf8), named: "粘贴的文本", suffix: "txt", in: folder)
-    }
-
-    static func savePNG(_ data: Data, in folder: URL) throws -> URL {
-        guard folder.isFileURL, !data.isEmpty else { throw CocoaError(.fileWriteInvalidFileName) }
-        return try write(data, named: "粘贴的图片", suffix: "png", in: folder)
-    }
-
     private static func write(_ contents: Data, named name: String, suffix: String, in folder: URL) throws -> URL {
         for number in 1...10000 {
             let index = number == 1 ? "" : " (\(number))"
@@ -90,12 +80,11 @@ struct NewFileType: Codable, Identifiable, Equatable {
 struct FinderSettings: Codable, Equatable {
     static let request = Notification.Name("io.github.candy13-gh.Winify.finder.request")
     static let update = Notification.Name("io.github.candy13-gh.Winify.finder.update")
-    static let undo = Notification.Name("io.github.candy13-gh.Winify.finder.undo")
     static let access = Notification.Name("io.github.candy13-gh.Winify.finder.access")
     var types: [NewFileType] = []
     var clipboard = false
     var refresh = false
-    var cutSession: String?
+    var operationSession: String?
     var fullDiskAccess = false
     var active: Bool { !types.isEmpty || clipboard || refresh }
 

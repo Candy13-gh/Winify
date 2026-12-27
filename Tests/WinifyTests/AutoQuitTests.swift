@@ -123,10 +123,11 @@ enum AutoQuitTests {
         try FileManager.default.removeItem(at: probe)
         precondition(FullDiskAccess.probe(probe) == .unavailable(ENOENT))
         print("PASS  macOS 27 system probe, legacy path, missing and invalid probes are inconclusive")
-        precondition(FolderRequest(purpose: .paste, folders: []).awaitingGrant)
         precondition(FolderRequest(purpose: .create, folders: []).awaitingGrant)
-        for kind in [FolderRequest.Purpose.finderPaste, .finderMove, .registerUndo, .trash, .deleteImmediately, .reportError] {
-            precondition(!FolderRequest(purpose: kind, folders: []).awaitingGrant)
+        for kind in [FolderRequest.Purpose.finderPaste, .finderCopy, .finderCut, .trash, .deleteImmediately, .reportError] {
+            let request = FolderRequest(purpose: kind, folders: [FileManager.default.temporaryDirectory])
+            precondition(!request.awaitingGrant)
+            precondition((try? request.reply(allowedRoot: FullDiskAccess.root)) == nil)
         }
         print("PASS  extended wait only for grant replies")
         let forbidden = FolderRequest(purpose: .create, folders: [FullDiskAccess.root])
@@ -176,8 +177,6 @@ enum AutoQuitTests {
         finder.refreshMenu = false
         precondition(finder.settings.message == "off")
         try checkNewFiles()
-        try checkTransfers()
-        try checkCopyUndo()
         try checkRemovals()
         print("PASS  module catalog, enable, disable, persistence")
 
@@ -434,6 +433,14 @@ enum AutoQuitTests {
         precondition(FinderKeys.route(kVK_ANSI_V, flags: .maskCommand, files: false, cut: true) == .pass)
         precondition(FinderKeys.route(kVK_ANSI_V, flags: [.maskCommand, .maskAlternate], files: true, cut: true) == .pass)
         precondition(FinderKeys.handles(["AXGroup", "AXWindow"], window: "FinderWindow"))
+        precondition(FinderKeys.pasteCommand(count: 41, cutCount: nil) == .paste)
+        precondition(FinderKeys.pasteCommand(count: 41, cutCount: 41) == .move)
+        precondition(FinderKeys.pasteCommand(count: 42, cutCount: 41) == .paste)
+        precondition(!FinderMove.needsShortcut(after: .success))
+        precondition(!FinderMove.needsShortcut(after: .cannotComplete))
+        precondition(FinderMove.needsShortcut(after: nil))
+        precondition(FinderMove.needsShortcut(after: .actionUnsupported))
+        print("PASS  cut marker tracks the current copy only, no duplicate command on Finder timeout")
         var capture = FinderKeys.Capture(before: 41)
         precondition(!capture.observe(41, files: true))
         precondition(!capture.observe(42, files: false, empty: true))
@@ -464,87 +471,35 @@ enum AutoQuitTests {
         precondition(!FinderMove.Command.move.matches(character: "V", modifiers: 0))
         precondition(FinderMove.Command.copy.matches(character: "c", modifiers: 0))
         precondition(!FinderMove.Command.copy.matches(character: "C", modifiers: 2))
-        precondition(FinderKeys.route(kVK_ANSI_Z, flags: .maskCommand, files: true, cut: false) == .pass)
-        precondition(FinderKeys.route(kVK_ANSI_Z, flags: .maskCommand, files: true, cut: true, hasPaste: true) == .pass)
-        precondition(FinderKeys.route(kVK_ANSI_Z, flags: .maskCommand, files: true, cut: false, hasPaste: true) == .undo)
-        precondition(FinderKeys.route(kVK_ANSI_Z, flags: [.maskShift, .maskCommand], files: true, cut: false, hasPaste: true) == .pass)
-        precondition(FinderKeys.route(kVK_ANSI_Z, flags: .maskCommand, files: false, cut: false, hasPaste: true) == .pass)
-        print("PASS  Finder shortcuts, delayed copy, immediate paste, Move only, text fields and dialogs")
-    }
-
-    @MainActor static func checkPastedImages(_ board: NSPasteboard) throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 7, pixelsHigh: 5, bitsPerSample: 8,
-            samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
-        for x in 0..<7 {
-            for y in 0..<5 {
-                let pixel = bitmap.bitmapData!.advanced(by: y * bitmap.bytesPerRow + x * 4)
-                pixel[0] = 0
-                pixel[1] = 0
-                pixel[2] = x == 0 ? 0 : 255
-                pixel[3] = x == 0 ? 0 : 255
+        for cut in [false, true] {
+            for flags: CGEventFlags in [.maskCommand, [.maskShift, .maskCommand], .maskControl] {
+                precondition(FinderKeys.route(kVK_ANSI_Z, flags: flags, files: true, cut: cut) == .pass)
             }
         }
-        let png = bitmap.representation(using: .png, properties: [:])!
-        let tiff = bitmap.representation(using: .tiff, properties: [:])!
-        let jpeg = bitmap.representation(using: .jpeg, properties: [:])!
-        let values: [(NSPasteboard.PasteboardType, Data)] = [(.png, png), (.tiff, tiff), (.init("public.jpeg"), jpeg)]
-        var feedback: [FinderSound] = []
-        func record(_ sound: FinderSound) { feedback.append(sound) }
-        for (index, entry) in values.enumerated() {
-            board.clearContents()
-            board.setData(entry.1, forType: entry.0)
-            board.setString("image caption", forType: .string)
-            precondition(PasteContent.available(on: board) == .image)
-            let count = board.changeCount
-            guard let payload = PasteContent.read(from: board, count: count) else { fatalError("Missing image") }
-            let url = try payload.write(in: dir, feedback: record)
-            let bytes = try Data(contentsOf: url)
-            precondition(bytes.starts(with: [137,80,78,71,13,10,26,10]))
-            if index == 0 { precondition(bytes == png && url.lastPathComponent == "粘贴的图片.png") }
-            else { precondition(url.lastPathComponent == "粘贴的图片 (\(index+1)).png") }
-            let saved = NSBitmapImageRep(data: bytes)!
-            precondition(saved.pixelsWide == 7 && saved.pixelsHigh == 5)
-            if index < 2 {
-                precondition(saved.colorAt(x: 0, y: 0)!.alphaComponent == 0)
-                let pixel = saved.colorAt(x: 4, y: 2)!.usingColorSpace(.deviceRGB)!
-                precondition(pixel.alphaComponent == 1 && pixel.blueComponent > 0.95)
-            }
-            board.clearContents()
-            precondition(PasteContent.read(from: board, count: count) == nil)
-        }
-        board.setData(Data([0]), forType: .png)
-        let bad = PasteContent.read(from: board, count: board.changeCount)!
-        precondition((try? bad.write(in: dir, feedback: record)) == nil)
-        precondition(feedback == [.paste, .paste, .paste])
-        let files = try FileManager.default.contentsOfDirectory(atPath: dir.path)
-        precondition(files.count == 3)
-        let text = try PasteContent.Payload.text("Winify").write(in: dir, feedback: record)
-        precondition(FileManager.default.fileExists(atPath: text.path))
-        precondition(feedback == [.paste, .paste, .paste, .paste])
-        print("PASS  successful image and text pastes emit feedback, malformed images stay silent")
-        board.clearContents()
-        board.setData(png, forType: .png)
-        board.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
-        precondition(PasteContent.available(on: board) == nil)
-        board.clearContents()
-        board.setString(dir.appendingPathComponent("photo.jpeg").absoluteString, forType: .fileURL)
-        board.setData(png, forType: .png)
-        precondition(PasteContent.available(on: board) == .files)
-        board.clearContents()
-        board.setData(png, forType: .png)
-        print("PASS  PNG, TIFF and JPEG paste, transparency, size, collisions, concealed and malformed images")
+        let child = destination.appendingPathComponent("Child", isDirectory: true)
+        precondition(FinderMove.matchesContext(destination, folder: child, selected: true))
+        precondition(FinderMove.matchesContext(child, folder: child, selected: true))
+        precondition(!FinderMove.matchesContext(destination, folder: child, selected: false))
+        precondition(!FinderMove.matchesContext(desktop, folder: child, selected: true))
+        let selected = FolderRequest(purpose: .finderPaste, folders: [child], selection: [child])
+        precondition(FinderKeys.Target(selected)?.selected == true)
+        precondition(FinderKeys.Target(.init(purpose: .finderPaste, folders: [child]))?.selected == false)
+        precondition(FinderKeys.Target(.init(purpose: .finderPaste, folders: [child], selection: [desktop])) == nil)
+        print("PASS  Finder shortcuts, delayed copy, selected folder context and native undo/redo")
     }
 
     @MainActor static func checkMenuLayout() throws {
-        let copy = FinderMove.copyEvents(marker: 71)
+        let copy = FinderMove.shortcut(.copy, marker: 71, restoring: [])
         precondition(copy.map(\.type) == [.keyDown, .keyUp])
         precondition(copy.allSatisfy { $0.flags == .maskCommand &&
             $0.getIntegerValueField(.eventSourceUserData) == 71 &&
             $0.getIntegerValueField(.keyboardEventKeycode) == kVK_ANSI_C })
-        let chord = FinderMove.events(marker: 70, restoring: .maskCommand)
+        let paste = FinderMove.shortcut(.paste, marker: 72, restoring: [])
+        precondition(paste.map(\.type) == [.keyDown, .keyUp])
+        precondition(paste.allSatisfy { $0.flags == .maskCommand &&
+            $0.getIntegerValueField(.eventSourceUserData) == 72 &&
+            $0.getIntegerValueField(.keyboardEventKeycode) == kVK_ANSI_V })
+        let chord = FinderMove.shortcut(.move, marker: 70, restoring: .maskCommand)
         precondition(chord.map(\.type) == [.flagsChanged, .keyDown, .keyUp, .flagsChanged])
         precondition(chord.allSatisfy { $0.getIntegerValueField(.eventSourceUserData) == 70 })
         precondition(chord[1].getIntegerValueField(.keyboardEventKeycode) == kVK_ANSI_V)
@@ -565,7 +520,6 @@ enum AutoQuitTests {
         let settings = FinderSettings(types: NewFileType.defaults, clipboard: true, refresh: true)
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
-        let clipboard = FileClipboard(board: board)
         let urls = [URL(fileURLWithPath: "/tmp/A"), URL(fileURLWithPath: "/tmp/B")]
         func background() -> NSMenu {
             WinifyFinder.menu(settings, background: true, target: target, board: board)!
@@ -579,18 +533,19 @@ enum AutoQuitTests {
         precondition(selection(folder: true).items.map(\.title) == ["剪切", "复制", "删除"])
         board.setData(Data([1]), forType: .init("org.example.unsupported"))
         precondition(background().item(withTitle: "粘贴") == nil)
-        try checkPastedImages(board)
-        precondition(background().item(withTitle: "粘贴")?.tag == board.changeCount)
-        precondition(selection(folder: true).item(withTitle: "粘贴") != nil)
-        precondition(selection(folder: false).item(withTitle: "粘贴") == nil)
+        board.setString("hello", forType: .string)
+        precondition(background().item(withTitle: "粘贴") == nil)
+        precondition(selection(folder: true).item(withTitle: "粘贴") == nil)
         board.clearContents()
-        let text = "文本 🐬\r\n第二行\n"
-        board.setString(text, forType: .string)
+        board.setData(Data([1]), forType: .png)
+        precondition(background().item(withTitle: "粘贴") == nil)
+        precondition(selection(folder: true).item(withTitle: "粘贴") == nil)
+        board.clearContents()
+        precondition(board.writeObjects(urls as [NSURL]))
+        let count = board.changeCount
         let menu = background()
         precondition(menu.items.map(\.title) == ["新建文件", "粘贴", "刷新"])
-        let textCount = menu.items[1].tag
-        guard case .text(let copied) = PasteContent.read(from: board, count: textCount) else { fatalError("Missing text") }
-        precondition(copied == text)
+        precondition(menu.items[1].tag == count)
         let sub = menu.items[0].submenu!
         precondition(sub.items.map(\.title) == settings.types.map(\.title))
         precondition(sub.items.map(\.tag) == [1, 2, 3, 4, 5])
@@ -598,17 +553,15 @@ enum AutoQuitTests {
         precondition(items.items.map(\.title) == ["剪切", "复制", "删除"])
         let folder = selection(folder: true)
         precondition(folder.items.map(\.title) == ["剪切", "复制", "粘贴", "删除"])
+        precondition(folder.items[2].tag == count && folder.items[2].action != menu.items[1].action)
         precondition(!items.items.contains(where: \.isAlternate) && !folder.items.contains(where: \.isAlternate))
+        precondition(FinderKeys.matchesSelection(urls.reversed(), on: board))
+        precondition(!FinderKeys.matchesSelection([urls[0]], on: board))
+        precondition(FinderClipboard.canPaste(board, count: count))
         board.clearContents()
-        board.setString("changed", forType: .string)
-        precondition(PasteContent.read(from: board, count: textCount) == nil)
-        board.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
-        precondition(background().item(withTitle: "粘贴") == nil)
-        try clipboard.write(urls, cutting: false)
-        precondition(PasteContent.available(on: board) == .files)
-        precondition(background().item(withTitle: "粘贴")?.tag == board.changeCount)
-        precondition(PasteContent.read(from: board, count: board.changeCount) == nil)
-        print("PASS  conditional paste, private text, file precedence and stale menu rejection")
+        precondition(board.writeObjects([urls[0] as NSURL]))
+        precondition(!FinderClipboard.canPaste(board, count: count))
+        print("PASS  file paste only, selected folders, stale menu and replaced selection rejected")
         let sample = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try Data([0]).write(to: sample, options: .withoutOverwriting)
         defer { try? FileManager.default.removeItem(at: sample) }
@@ -624,142 +577,7 @@ enum AutoQuitTests {
         print("PASS  single Delete command and cancel-by-default confirmations for trash and permanent deletion")
         precondition(WinifyFinder.menu(.init(), background: true, target: target) == nil)
         precondition(WinifyFinder.menu(.init(refresh: true), background: false, target: target) == nil)
-        try clipboard.write(urls, cutting: true)
-        let cut = try clipboard.transfer(to: urls[0].deletingLastPathComponent())
-        precondition(cut.moving && cut.sources.map(\.path) == urls.map(\.path))
-        board.clearContents()
-        board.writeObjects(urls as [NSURL])
-        let external = try clipboard.transfer(to: urls[0].deletingLastPathComponent())
-        precondition(!external.moving)
-        try clipboard.write(urls, cutting: true)
-        clipboard.cancelCut()
-        let cancelled = try clipboard.transfer(to: urls[0].deletingLastPathComponent())
-        precondition(!cancelled.moving)
-        let session = CutSession()
-        precondition(CutSession(name: NSPasteboard.Name.general.rawValue) == nil)
-        clipboard.join(session.name)
-        try clipboard.write(urls, cutting: true)
-        precondition(session.matches(board.changeCount))
-        session.cancel()
-        let consumed = try clipboard.transfer(to: urls[0].deletingLastPathComponent())
-        precondition(!consumed.moving)
-        session.mark(board.changeCount)
-        let mixed = try clipboard.transfer(to: urls[0].deletingLastPathComponent())
-        precondition(mixed.moving)
-        board.clearContents()
-        board.writeObjects(urls as [NSURL])
-        let replacement = try clipboard.transfer(to: urls[0].deletingLastPathComponent())
-        precondition(!replacement.moving)
         precondition(!FolderAccess.fullDiskAccess)
-        print("PASS  native menus, private clipboard cut cancellation, mixed shortcuts, no automatic grant")
-    }
-
-    static func checkTransfers() throws {
-        let files = FileManager.default
-        let dir = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let target = dir.appendingPathComponent("dest")
-        try files.createDirectory(at: target, withIntermediateDirectories: true)
-        defer { try? files.removeItem(at: dir) }
-        let a = dir.appendingPathComponent("A.txt")
-        let b = dir.appendingPathComponent("B")
-        try Data([1]).write(to: a)
-        try files.createDirectory(at: b, withIntermediateDirectories: false)
-        try Data([2]).write(to: b.appendingPathComponent("child"))
-        var feedback: [FinderSound] = []
-        func record(_ sound: FinderSound) { feedback.append(sound) }
-        try FileTransfer(sources: [a,b], folder: target, moving: false).run(feedback: record)
-        precondition(files.fileExists(atPath: a.path) && files.fileExists(atPath: target.appendingPathComponent("B/child").path))
-        do {
-            try FileTransfer(sources: [a,dir], folder: target, moving: true).run(feedback: record)
-            fatalError("recursive paste allowed")
-        } catch FileTransfer.Failure.recursive {}
-        try FileTransfer(sources: [a], folder: dir, moving: true).run(feedback: record)
-        precondition(files.fileExists(atPath: a.path))
-        precondition(feedback == [.paste])
-        try Data([3]).write(to: a)
-        let batch = try FileTransfer(sources: [a,b], folder: target, moving: true).run(feedback: record)
-        precondition(!files.fileExists(atPath: a.path) && !files.fileExists(atPath: b.path))
-        precondition(feedback == [.paste, .paste])
-        print("PASS  one sound per file paste batch, none for rejected or same-folder moves")
-        let original = try Data(contentsOf: target.appendingPathComponent("A.txt"))
-        let moved = try Data(contentsOf: target.appendingPathComponent("A (2).txt"))
-        precondition(original == Data([1]) && moved == Data([3]))
-        precondition(files.fileExists(atPath: target.appendingPathComponent("B (2)/child").path))
-        precondition(batch.count == 2)
-        try Data([9]).write(to: a)
-        do {
-            try PastedItem.restore(batch)
-            fatalError("undo replaced an occupied name")
-        } catch PastedItem.Failure.occupied {}
-        let occupied = try Data(contentsOf: a)
-        precondition(occupied == Data([9]) && !files.fileExists(atPath: b.path))
-        try files.removeItem(at: a)
-        try PastedItem.restore(batch)
-        let restored = try Data(contentsOf: a)
-        precondition(restored == Data([3]) && files.fileExists(atPath: b.appendingPathComponent("child").path))
-        let replaced = try FileTransfer(sources: [a], folder: target, moving: true).run(feedback: record)
-        let destination = replaced[0].target
-        try files.moveItem(at: destination, to: target.appendingPathComponent("saved"))
-        try Data([4]).write(to: destination)
-        do {
-            try PastedItem.restore(replaced)
-            fatalError("undo moved a replacement")
-        } catch PastedItem.Failure.changed {}
-        precondition(!files.fileExists(atPath: a.path) && files.fileExists(atPath: destination.path))
-        print("PASS  multi-file copy, move, undo, conflicts, changed identities and no overwrites")
-    }
-
-    static func checkCopyUndo() throws {
-        let files = FileManager.default
-        let dir = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try files.createDirectory(at: dir, withIntermediateDirectories: false)
-        defer { try? files.removeItem(at: dir) }
-        let bin = dir.appendingPathComponent("undo-bin", isDirectory: true)
-        let folder = dir.appendingPathComponent("docs.v1", isDirectory: true)
-        let file = dir.appendingPathComponent("A.B.txt")
-        try files.createDirectory(at: bin, withIntermediateDirectories: false)
-        try files.createDirectory(at: folder, withIntermediateDirectories: false)
-        try Data([7]).write(to: file)
-        let zh = FinderCopyName(first: "_副本", numbered: "_副本^=0")
-        precondition(zh.name("A.B.txt", isFolder: false, index: 1) == "A.B_副本.txt")
-        precondition(zh.name("docs.v1", isFolder: true, index: 2) == "docs.v1_副本2")
-        let copy = FileTransfer(sources: [file, folder], folder: dir, moving: false)
-        let first = try copy.run { _ in }
-        let second = try copy.run { _ in }
-        for (index, items) in [first, second].enumerated() {
-            precondition(items.count == 2)
-            precondition(items[0].target.lastPathComponent == FinderCopyName.current.name("A.B.txt", isFolder: false, index: index + 1))
-            precondition(items[1].target.lastPathComponent == FinderCopyName.current.name("docs.v1", isFolder: true, index: index + 1))
-        }
-        var trashed: [URL] = []
-        func trash(_ item: URL) throws {
-            try files.moveItem(at: item, to: bin.appendingPathComponent(item.lastPathComponent))
-            trashed.append(item)
-        }
-        try PastedItem.restore(second, trash: trash)
-        precondition(trashed == second.reversed().map(\.target))
-        precondition(first.allSatisfy { files.fileExists(atPath: $0.target.path) })
-        precondition(files.fileExists(atPath: file.path) && files.fileExists(atPath: folder.path))
-        print("PASS  local duplicate names \(first[0].target.lastPathComponent), \(second[0].target.lastPathComponent); undo only the copied batch")
-        do {
-            try PastedItem.restore(first) { _ in throw CocoaError(.fileWriteNoPermission) }
-            fatalError("trash failure must not permanently delete a copy")
-        } catch CocoaError.fileWriteNoPermission {}
-        precondition(first.allSatisfy { files.fileExists(atPath: $0.target.path) })
-        try Data([1,2,3]).write(to: first[0].target)
-        do {
-            try PastedItem.restore(first) { _ in fatalError("edited copy must cancel the entire undo") }
-            fatalError("expected copy edit rejection")
-        } catch PastedItem.Failure.changed {}
-        let elsewhere = try FileTransfer(sources: [file], folder: folder, moving: false).run { _ in }
-        let replacement = elsewhere[0].target
-        try files.moveItem(at: replacement, to: folder.appendingPathComponent("saved"))
-        try Data([7]).write(to: replacement)
-        do {
-            try PastedItem.restore(elsewhere) { _ in fatalError("replacement trashed") }
-            fatalError("expected replacement rejection")
-        } catch PastedItem.Failure.changed {}
-        print("PASS  copy undo preserves originals, edited and replaced copies, and fails safely without Trash")
     }
 
     static func checkRemovals() throws {
@@ -829,14 +647,6 @@ enum AutoQuitTests {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: dir) }
-        let text = "中文 🐬\r\nsecond line\n"
-        let pasted = try NewFileType.saveText(text, in: dir)
-        let another = try NewFileType.saveText("粘贴", in: dir)
-        precondition(pasted.lastPathComponent == "粘贴的文本.txt" && another.lastPathComponent == "粘贴的文本 (2).txt")
-        let bytes = try Data(contentsOf: pasted)
-        precondition(bytes == Data(text.utf8))
-        precondition((try? NewFileType.saveText("", in: dir)) == nil)
-        print("PASS  pasted TXT preserves UTF-8 and line endings without overwriting")
         for type in NewFileType.defaults + [NewFileType.custom("csv")!] {
             let first = try type.create(in: dir)
             precondition(first.lastPathComponent == "新建" + type.title + "." + type.suffix)

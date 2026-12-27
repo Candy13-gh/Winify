@@ -7,14 +7,11 @@ final class WinifyFinder: FIFinderSync {
     private let finder = FIFinderSyncController.default()
     private let settings = OSAllocatedUnfairLock(initialState: FinderSettings())
     private let center = DistributedNotificationCenter.default()
-    @MainActor private lazy var clipboard = FileClipboard()
 
     override init() {
         super.init()
         finder.directoryURLs = []
         center.addObserver(self, selector: #selector(update(_:)), name: FinderSettings.update,
-                           object: nil, suspensionBehavior: .deliverImmediately)
-        center.addObserver(self, selector: #selector(undoPaste(_:)), name: FinderSettings.undo,
                            object: nil, suspensionBehavior: .deliverImmediately)
         center.postNotificationName(FinderSettings.request, object: nil, userInfo: nil, deliverImmediately: true)
     }
@@ -23,7 +20,6 @@ final class WinifyFinder: FIFinderSync {
         let value = FinderSettings.decode(note.object as? String)
         settings.withLock { $0 = value }
         DispatchQueue.main.async {
-            self.clipboard.join(value.clipboard ? value.cutSession : nil)
             FolderAccess.fullDiskAccess = value.fullDiskAccess && value.active
         }
         if finder.directoryURLs.isEmpty == value.active {
@@ -64,8 +60,8 @@ final class WinifyFinder: FIFinderSync {
         func addPaste(_ action: Selector) {
             guard value.clipboard else { return }
             let count = board.changeCount
-            guard let kind = PasteContent.available(on: board), board.changeCount == count else { return }
-            let item = add("粘贴", kind.symbol, action, in: menu)
+            guard FinderClipboard.canPaste(board, count: count) else { return }
+            let item = add("粘贴", "doc.on.clipboard", action, in: menu)
             // Finder forwards the tag to the action, just as it does for templates.
             item.tag = count
         }
@@ -99,7 +95,7 @@ final class WinifyFinder: FIFinderSync {
         guard type.title == sender.title else { return }
         Task { @MainActor in
             do {
-                let grant = try await FolderAccess.grants([folder], purpose: .create)
+                let grant = try await FolderAccess.grants([folder])
                 guard self.settings.withLock({ $0.types.contains(type) }) else { return }
                 let file = try withExtendedLifetime(grant) { try type.create(in: folder) }
                 if folder.lastPathComponent != "Desktop" {
@@ -113,10 +109,15 @@ final class WinifyFinder: FIFinderSync {
     @objc private func copyFiles(_ sender: Any?) { store(cutting: false) }
 
     private func store(cutting: Bool) {
-        guard settings.withLock({ $0.clipboard }), let urls = finder.selectedItemURLs() else { return }
-        Task { @MainActor in
-            do { try self.clipboard.write(urls, cutting: cutting) }
-            catch { await FolderAccess.report(error, title: "无法写入剪贴板") }
+        let value = settings.withLock { $0 }
+        guard value.clipboard, let session = value.operationSession, let urls = finder.selectedItemURLs(),
+              !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return }
+        let request = FolderRequest(purpose: cutting ? .finderCut : .finderCopy, folders: [],
+                                    pasteboardCount: NSPasteboard.general.changeCount,
+                                    selection: urls, sessionName: session)
+        Task {
+            do { try await FolderAccess.requestCommand(request) }
+            catch { await FolderAccess.report(error, title: cutting ? "无法剪切" : "无法复制") }
         }
     }
 
@@ -125,7 +126,7 @@ final class WinifyFinder: FIFinderSync {
         // and sample Shift synchronously before crossing the process boundary.
         let permanent = NSEvent.modifierFlags.contains(.shift)
         let value = settings.withLock { $0 }
-        guard value.clipboard, let session = value.cutSession, let items = finder.selectedItemURLs(),
+        guard value.clipboard, let session = value.operationSession, let items = finder.selectedItemURLs(),
               !items.isEmpty, items.allSatisfy(\.isFileURL) else { return }
         Task { @MainActor in
             do { try await FolderAccess.requestRemoval(items, permanent: permanent, session: session) }
@@ -134,29 +135,23 @@ final class WinifyFinder: FIFinderSync {
     }
 
     @objc private func pasteFiles(_ sender: NSMenuItem) {
-        guard settings.withLock({ $0.clipboard }), let folder = finder.targetedURL(), folder.isFileURL else { return }
-        paste(to: folder, count: sender.tag)
+        guard let folder = finder.targetedURL(), folder.isFileURL else { return }
+        paste(folder, selected: false, count: sender.tag)
     }
 
     @objc private func pasteIntoFolder(_ sender: NSMenuItem) {
-        guard settings.withLock({ $0.clipboard }), let items = finder.selectedItemURLs(),
-              let folder = Self.singleFolder(items) else { return }
-        paste(to: folder, count: sender.tag)
+        guard let items = finder.selectedItemURLs(), let folder = Self.singleFolder(items) else { return }
+        paste(folder, selected: true, count: sender.tag)
     }
 
-    private func paste(to folder: URL, count: Int) {
-        Task { @MainActor in
-            do { try await clipboard.paste(to: folder, expectedCount: count) }
+    private func paste(_ folder: URL, selected: Bool, count: Int) {
+        let value = settings.withLock { $0 }
+        guard value.clipboard, let session = value.operationSession else { return }
+        let request = FolderRequest(purpose: .finderPaste, folders: [folder], pasteboardCount: count,
+                                    selection: selected ? [folder] : nil, sessionName: session)
+        Task {
+            do { try await FolderAccess.requestCommand(request) }
             catch { await FolderAccess.report(error, title: "无法粘贴") }
-        }
-    }
-
-    @objc private func undoPaste(_ note: Notification) {
-        guard settings.withLock({ $0.clipboard }),
-              let value = note.object as? String, let token = UUID(uuidString: value) else { return }
-        Task { @MainActor in
-            do { try await clipboard.undo(token) }
-            catch { await FolderAccess.report(error, title: "无法撤销粘贴") }
         }
     }
 

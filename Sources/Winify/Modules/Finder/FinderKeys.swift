@@ -1,18 +1,20 @@
 import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
-import os
 
 // A PID-specific tap never receives keystrokes destined for other apps.
 final class FinderKeys {
-    enum Route: Equatable { case pass, copy, cut, move, undo }
+    enum Route: Equatable { case pass, copy, cut, move }
     private var port: CFMachPort?
     private var source: CFRunLoopSource?
     private var app: NSRunningApplication?
     private var root: AXUIElement?
-    private var session: CutSession?
+    private var session: String?
+
     struct Capture {
         let before: Int
+        var cutting = true
+        var selection: [URL]?
         private(set) var candidate: Int?
         var pasteRequested = false
 
@@ -25,19 +27,12 @@ final class FinderKeys {
         }
     }
 
-    private let log = Logger(subsystem: "io.github.candy13-gh.Winify", category: "FinderKeys")
     private let marker = Int64.random(in: 1...Int64.max)
     private var pending: Capture?
-    private var localCut: (count: Int, revision: Int)?
-    private var moving = false
+    private var cutCount: Int?
+    private var pasting = false
     private var ticket = 0
     private var held = Set<Int>()
-    private var lastPaste: (id: UUID, nativeUndo: String?)?
-
-    func registerPaste(_ id: UUID?) {
-        guard let root, let id else { lastPaste = nil; return }
-        lastPaste = (id, FinderMove.undoTitle(in: root))
-    }
 
     static func handles(_ roles: [String], window: String?) -> Bool {
         if let window, !window.isEmpty, window != "FinderWindow", window != "Desktop" { return false }
@@ -50,20 +45,19 @@ final class FinderKeys {
              ["AXGroup", "AXWindow", "AXSplitGroup"].contains(roles.first ?? ""))
     }
 
-    static func route(_ code: Int, flags: CGEventFlags, files: Bool, cut: Bool, hasPaste: Bool = false) -> Route {
+    static func route(_ code: Int, flags: CGEventFlags, files: Bool, cut: Bool) -> Route {
         guard flags.intersection([.maskShift, .maskControl, .maskCommand, .maskAlternate, .maskSecondaryFn]) == .maskCommand,
               files else { return .pass }
         switch code {
         case kVK_ANSI_X: return .cut
         case kVK_ANSI_C: return .copy
         case kVK_ANSI_V where cut: return .move
-        case kVK_ANSI_Z where hasPaste && !cut: return .undo
         default: return .pass
         }
     }
 
-    func start(_ session: CutSession) -> Bool {
-        if let port, app?.isTerminated == false, session === self.session {
+    func start(_ session: String) -> Bool {
+        if let port, app?.isTerminated == false, session == self.session {
             if !CGEvent.tapIsEnabled(tap: port) { CGEvent.tapEnable(tap: port, enable: true) }
             return CGEvent.tapIsEnabled(tap: port)
         }
@@ -97,11 +91,7 @@ final class FinderKeys {
         app = nil
         root = nil
         session = nil
-        lastPaste = nil
-        pending = nil
-        localCut = nil
-        moving = false
-        ticket &+= 1
+        resetCut()
         held.removeAll()
     }
 
@@ -116,198 +106,185 @@ final class FinderKeys {
         guard event.getIntegerValueField(.eventSourceUserData) != marker else { return false }
         let code = Int(event.getIntegerValueField(.keyboardEventKeycode))
         if type == .keyUp { return held.remove(code) != nil }
-        guard type == .keyDown, let session else { return false }
+        guard type == .keyDown, session != nil else { return false }
         if event.getIntegerValueField(.keyboardEventAutorepeat) != 0 { return held.contains(code) }
         held.remove(code)
-        guard event.flags.contains(.maskCommand), app?.isActive == true else { return false }
-        if lastPaste != nil && [kVK_Delete, kVK_ANSI_D, kVK_ANSI_N, kVK_ANSI_V].contains(code) {
-            lastPaste = nil
-        }
-        if code == kVK_ANSI_Z {
-            guard let paste = lastPaste, pending == nil, !moving,
-                  Self.route(code, flags: event.flags, files: true,
-                             cut: isCut(NSPasteboard.general.changeCount, in: session), hasPaste: true) == .undo,
-                  fileViewFocused(pasting: true), let root else { return false }
-            lastPaste = nil
-            // Give a newer native Finder operation priority over our last menu paste.
-            guard paste.nativeUndo == FinderMove.undoTitle(in: root) else { return false }
-            DistributedNotificationCenter.default().postNotificationName(
-                FinderSettings.undo, object: paste.id.uuidString, userInfo: nil, deliverImmediately: true)
-            held.insert(code)
-            return true
-        }
-        guard Self.route(code, flags: event.flags, files: true, cut: true) != .pass else { return false }
-        if code == kVK_ANSI_C {
-            ticket &+= 1
-            moving = false
-            pending = nil
-            localCut = nil
-            session.cancel()
+        guard event.flags.contains(.maskCommand), [kVK_ANSI_X, kVK_ANSI_C, kVK_ANSI_V].contains(code),
+              app?.isActive == true else { return false }
+        let modifiers = event.flags.intersection([.maskShift, .maskControl, .maskCommand, .maskAlternate, .maskSecondaryFn])
+        if code == kVK_ANSI_V && modifiers == [.maskCommand, .maskAlternate] {
+            // An explicit native Move consumes the same cut intent.
+            resetCut()
             return false
         }
-
         let count = NSPasteboard.general.changeCount
-        if code == kVK_ANSI_V {
-            if !moving, pending == nil, !isCut(count, in: session) {
-                guard let kind = PasteContent.available(on: .general), kind != .files,
-                      let window = focusedFileView(pasting: false),
-                      let folder = FinderMove.pasteDestination(in: window) else { return false }
-                pasteContent(to: folder, count: count)
-                return swallowPaste()
-            }
+        switch Self.route(code, flags: event.flags, files: true,
+                          cut: pending != nil || pasting || cutCount == count) {
+        case .pass: return false
+        case .copy:
+            resetCut()
+            return false
+        case .cut:
+            guard fileViewFocused() else { return false }
+            beginCopy(Capture(before: count))
+        case .move:
             guard fileViewFocused(pasting: true) else { return false }
-            if moving { return swallowPaste() }
             if pending != nil {
                 pending?.pasteRequested = true
-                captureCopy()
-                return swallowPaste()
+            } else if !pasting {
+                beginPaste(count: count, target: nil)
             }
-            move(count)
-            return swallowPaste()
         }
-
-        guard fileViewFocused() else { return false }
-        ticket &+= 1
-        moving = false
-        localCut = nil
-        session.cancel()
-        pending = Capture(before: count)
         held.insert(code)
-        let token = ticket
-        DispatchQueue.main.async { [weak self] in self?.requestCopy(token) }
         return true
     }
 
-    // Do not read promised pasteboard data or perform file I/O inside the key tap.
-    private func pasteContent(to folder: URL, count: Int) {
-        let token = ticket
-        Task { @MainActor [weak self] in
-            guard let self, self.ticket == token, self.app?.isActive == true,
-                  let window = self.focusedFileView(pasting: false),
-                  FinderMove.pasteDestination(in: window)?.standardizedFileURL.path == folder.standardizedFileURL.path,
-                  let payload = PasteContent.read(from: .general, count: count) else { return }
-            self.localCut = nil
-            self.session?.cancel()
-            do { try await payload.save(in: folder) }
-            catch {
-                FinderNotice.show("无法保存粘贴的内容", error.localizedDescription)
-            }
+    private func resetCut() {
+        ticket &+= 1
+        pending = nil
+        cutCount = nil
+        pasting = false
+    }
+
+    struct Target {
+        let folder: URL
+        let selected: Bool
+
+        init?(_ request: FolderRequest) {
+            guard request.purpose == .finderPaste, request.folders.count == 1,
+                  let folder = request.folders.first, folder.isFileURL,
+                  request.selection == nil || request.selection == [folder] else { return nil }
+            self.folder = folder
+            selected = request.selection != nil
         }
     }
 
-    private func swallowPaste() -> Bool {
-        held.insert(kVK_ANSI_V)
+    // Called on the main queue after the extension and session were verified.
+    // Let the context menu close before asking Finder to perform the command.
+    func enqueue(_ request: FolderRequest) -> Bool {
+        guard let session, session == request.sessionName, !pasting,
+              let count = request.pasteboardCount, count == NSPasteboard.general.changeCount else { return false }
+        switch request.purpose {
+        case .finderCopy, .finderCut:
+            guard request.folders.isEmpty, let urls = request.selection,
+                  !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return false }
+            beginCopy(Capture(before: count, cutting: request.purpose == .finderCut, selection: urls))
+        case .finderPaste:
+            guard pending == nil, let target = Target(request),
+                  FinderClipboard.canPaste(.general, count: count) else { return false }
+            beginPaste(count: count, target: target)
+        default: return false
+        }
         return true
     }
 
-    private func isCut(_ count: Int, in session: CutSession) -> Bool {
-        if let localCut, localCut.count == count, localCut.revision == session.revision { return true }
-        return session.matches(count)
+    private func beginCopy(_ capture: Capture) {
+        resetCut()
+        pending = capture
+        request(.copy, count: capture.before, target: nil, token: ticket)
     }
 
-    // Finder's Paste owns localized copy names, conflict prompts and undo.
-    // Never send it to a different window or turn an expired cut into a copy.
-    func pasteFromMenu(to folder: URL, count: Int, moving moveFiles: Bool, sessionName: String) -> Bool {
-        guard !moving, pending == nil, let session, session.name == sessionName,
-              let root, app?.isActive == true, NSPasteboard.general.changeCount == count,
-              isCut(count, in: session) == moveFiles,
-              let command = FinderMove.command(moveFiles ? .move : .paste, in: root),
-              let view = focusedFileView(pasting: false),
-              FinderMove.matchesDestination(FinderMove.pasteDestination(in: view), folder: folder),
-              app?.isActive == true, NSPasteboard.general.changeCount == count,
-              isCut(count, in: session) == moveFiles else { return false }
-        let result = AXUIElementPerformAction(command, kAXPressAction as CFString)
-        // A timeout may mean Finder is showing a conflict dialog. Never replay.
-        guard result == .success || result == .cannotComplete else { return false }
-        localCut = nil
-        lastPaste = nil
-        if moveFiles && session.matches(count) { session.cancel() }
-        log.notice("Requested native Finder paste, moving: \(moveFiles, privacy: .public)")
-        return true
+    static func pasteCommand(count: Int, cutCount: Int?) -> FinderMove.Command {
+        cutCount == count ? .move : .paste
     }
 
-    private func move(_ count: Int) {
-        moving = true
-        let token = ticket
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.ticket == token else { return }
-            defer { self.moving = false }
-            guard let session = self.session, let app = self.app, let root = self.root,
-                  app.isActive, !app.isTerminated, self.fileViewFocused(pasting: true) else { return }
-            let command = FinderMove.command(.move, in: root)
-            guard self.ticket == token, self.isCut(count, in: session),
-                  NSPasteboard.general.changeCount == count, app.isActive, self.fileViewFocused(pasting: true) else { return }
-            self.localCut = nil
-            session.cancel()
-            if let command {
-                let result = AXUIElementPerformAction(command, kAXPressAction as CFString)
-                // A timeout may mean the action was delivered. Never send it twice.
-                if result == .success || result == .cannotComplete {
-                    self.log.notice("Requested Finder Move via Edit menu")
-                    return
+    private func beginPaste(count: Int, target: Target?) {
+        ticket &+= 1
+        pasting = true
+        request(Self.pasteCommand(count: count, cutCount: cutCount), count: count, target: target, token: ticket)
+    }
+
+    private func request(_ action: FinderMove.Command, count: Int, target: Target?, token: Int, attempt: Int = 0) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + (attempt == 0 ? 0 : 0.03)) { [weak self] in
+            guard let self, self.ticket == token, let root = self.root, let app = self.app else { return }
+            @MainActor func stopRequest() {
+                self.pasting = false
+                self.pending = nil
+                FinderNotice.show(action == .copy ? "无法复制" : "无法粘贴", "请检查访达中的选中项和目标位置，再试一次。")
+            }
+            guard app.isActive, !app.isTerminated, NSPasteboard.general.changeCount == count else {
+                return stopRequest()
+            }
+            let item = FinderMove.command(action, in: root)
+            guard self.ticket == token else { return }
+            let isKeyboardPaste = action != .copy && target == nil
+            func matchesTarget(_ view: AXUIElement) -> Bool {
+                guard let target else { return true }
+                return FinderMove.matchesContext(FinderMove.pasteDestination(in: view),
+                                                 folder: target.folder, selected: target.selected)
+            }
+            guard let view = self.focusedFileView(pasting: isKeyboardPaste) else {
+                // The menu may still hold focus for a few run-loop turns.
+                guard attempt < 5 else { return stopRequest() }
+                return self.request(action, count: count, target: target, token: token, attempt: attempt + 1)
+            }
+            guard matchesTarget(view), app.isActive, NSPasteboard.general.changeCount == count else {
+                return stopRequest()
+            }
+            let result = item.map { AXUIElementPerformAction($0, kAXPressAction as CFString) }
+            // A timeout can indicate a conflict dialog. Never repeat a command
+            // that Finder may have received. Both paths use Finder's undo stack.
+            if FinderMove.needsShortcut(after: result) {
+                // If the AX action was rejected, recheck the view before sending keys.
+                if item != nil {
+                    guard let current = self.focusedFileView(pasting: isKeyboardPaste),
+                          CFEqual(view, current), matchesTarget(current) else { return stopRequest() }
                 }
+                guard app.isActive, NSPasteboard.general.changeCount == count else { return stopRequest() }
+                let flags = CGEventSource.flagsState(.combinedSessionState)
+                let events = FinderMove.shortcut(action, marker: self.marker, restoring: flags)
+                guard !events.isEmpty else { return stopRequest() }
+                for event in events { event.postToPid(app.processIdentifier) }
             }
-            guard app.isActive, NSPasteboard.general.changeCount == count else { return }
-            let flags = CGEventSource.flagsState(.combinedSessionState)
-            let events = FinderMove.events(marker: self.marker, restoring: flags)
-            for event in events { event.postToPid(app.processIdentifier) }
-            self.log.notice("Requested Finder Move via Option-Command-V")
+            if action == .copy {
+                self.waitForCopy(token, attempts: 40)
+            } else {
+                self.cutCount = nil
+                self.pasting = false
+            }
         }
     }
 
-    // Do not mutate the original X event. Finder can still interpret its
-    // cached characters as X. Ask the Edit menu directly outside the tap.
-    private func requestCopy(_ token: Int) {
-        guard ticket == token, let root, let before = pending?.before else { return }
-        let command = FinderMove.command(.copy, in: root)
-        guard app?.isActive == true, fileViewFocused(), NSPasteboard.general.changeCount == before else {
-            pending = nil
-            return
-        }
-        let result = command.map { AXUIElementPerformAction($0, kAXPressAction as CFString) }
-        let sent = result == .success || result == .cannotComplete
-        log.notice("Finder Copy menu request sent: \(sent, privacy: .public)")
-        // The menu may be missing or stale. Retry only while the original
-        // clipboard is untouched, and only in the active Finder file view.
-        DispatchQueue.main.asyncAfter(deadline: .now() + (sent ? 0.15 : 0)) { [weak self] in
-            guard let self, token == self.ticket, self.pending != nil,
-                  let app = self.app, app.isActive, !app.isTerminated,
-                  NSPasteboard.general.changeCount == before, self.fileViewFocused() else { return }
-            for event in FinderMove.copyEvents(marker: self.marker) { event.postToPid(app.processIdentifier) }
-            self.log.notice("Requested Finder Copy via Command-C")
-        }
-        waitForCopy(token, attempts: 40)
+    static func matchesSelection(_ urls: [URL], on board: NSPasteboard) -> Bool {
+        guard let files = board.readObjects(forClasses: [NSURL.self],
+                                            options: [.urlReadingFileURLsOnly: true]) as? [URL],
+              !urls.isEmpty, files.count == urls.count else { return false }
+        return Set(files.map { $0.standardizedFileURL.path }) == Set(urls.map { $0.standardizedFileURL.path })
     }
 
-    // Finder owns the copy. Only the next file pasteboard change can become a cut.
+    // Only the first file change after native Copy can become a cut. Never
+    // write a marker to Finder's pasteboard or read promised data in the tap.
     private func captureCopy() {
-        guard pending != nil, let session else { return }
+        guard pending != nil else { return }
         let board = NSPasteboard.general
         guard app?.isActive == true else { pending = nil; return }
         let count = board.changeCount
         guard count != pending?.before else { return }
         let types = board.types ?? []
-        let files = types.contains(.fileURL) || types.contains(.init("NSFilenamesPboardType")) ||
-            board.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
-        guard pending?.observe(count, files: files, empty: types.isEmpty && !files) == true,
-              count == board.changeCount else { return }
-        let pasteRequested = pending?.pasteRequested == true
+        guard pending?.observe(count, files: FinderClipboard.containsFiles(types), empty: types.isEmpty) == true,
+              let capture = pending else { return }
         pending = nil
-        session.mark(count)
-        localCut = (count, session.revision)
-        log.notice("Captured Finder file cut")
-        if pasteRequested { move(count) }
+        if let selection = capture.selection, !Self.matchesSelection(selection, on: board) {
+            DispatchQueue.main.async {
+                FinderNotice.show("选中项已变化", "请在访达中重新选择要复制或剪切的文件。")
+            }
+            return
+        }
+        guard count == board.changeCount else { return }
+        cutCount = capture.cutting ? count : nil
+        if capture.pasteRequested { beginPaste(count: count, target: nil) }
     }
 
     private func waitForCopy(_ token: Int, attempts: Int) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
             guard let self, token == self.ticket, self.pending != nil else { return }
             self.captureCopy()
-            if attempts > 1 && self.pending != nil { self.waitForCopy(token, attempts: attempts - 1) }
-            else if self.pending != nil {
-                let changed = NSPasteboard.general.changeCount != self.pending?.before
+            guard self.pending != nil else { return }
+            if attempts > 1 {
+                self.waitForCopy(token, attempts: attempts - 1)
+            } else {
                 self.pending = nil
-                self.log.notice("No file copy was captured. Clipboard changed: \(changed, privacy: .public)")
+                FinderNotice.show("无法复制", "访达未将选中的文件放入剪贴板。")
             }
         }
     }

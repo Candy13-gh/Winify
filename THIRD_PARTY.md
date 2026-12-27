@@ -9,7 +9,7 @@ Winify 使用 Apple 系统框架构建。以下项目没有作为库链接进应
 | [Swift Quit](https://github.com/onebadidea/swiftquit/tree/e79862878defee63c77012b45f1af74cdb02bf72) | 关闭最后一个窗口后退出应用 | [GPL-3.0](Resources/Licenses/GPL-3.0.txt) |
 | [Mac Mouse Fix](https://github.com/noah-nuebling/mac-mouse-fix/tree/3.1.0) | 滚轮加速、惯性参数与修饰键操作 | [MMF License](Resources/Licenses/MMF.txt) |
 | [DotQuit](https://github.com/nodemt/DotQuit/tree/4355c73abfa0e681ab2c924880cc965f3a771040) | 窗口关闭后的延迟检查 | [GPL-3.0](Resources/Licenses/GPL-3.0.txt) |
-| [Woosh](https://github.com/notdanna/woosh/tree/431f69312c9cf4242a3a0665f4358839445af5fe) | 窗口缩放、关窗退出与图片粘贴 | [GPL-3.0-or-later](Resources/Licenses/GPL-3.0.txt) |
+| [Woosh](https://github.com/notdanna/woosh/tree/431f69312c9cf4242a3a0665f4358839445af5fe) | 窗口缩放与关窗退出 | [GPL-3.0-or-later](Resources/Licenses/GPL-3.0.txt) |
 | [FindFix](https://github.com/j0di3x/FindFix/tree/09562cdc8832eceed921987f4c77ad5220278245) | 识别窗口绿灯与删除确认 | [GPL-3.0](Resources/Licenses/GPL-3.0.txt) |
 | [BetterGreenButton](https://github.com/Myraas/BetterGreenButton/tree/078a7661238e3d5777b4b33302b5e6931df4feec) | 不同应用的绿灯行为 | [MIT](Resources/Licenses/BetterGreenButton.txt) |
 | [Open Right Zoom](https://github.com/Michele0303/open-right-zoom/tree/159ee9699473a9ac61f072b154f3ced0a3024761) | 保存和恢复窗口尺寸 | [MIT](Resources/Licenses/open-right-zoom.txt) |

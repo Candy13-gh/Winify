@@ -8,16 +8,15 @@ final class FinderModules: ObservableObject {
     private let center = DistributedNotificationCenter.default()
     private var running = false
     private let keys = FinderKeys()
-    private var session: CutSession?
+    private var session: String?
     private var reported = false
     private var nextDiskCheck: TimeInterval = 0
     var removalInProgress = false
 
-    func canRemove(_ name: String) -> Bool {
-        running && clipboard && canOperate && session?.name == name && AXIsProcessTrusted() && FullDiskAccess.isGranted()
+    func acceptsOperation(_ name: String) -> Bool {
+        running && clipboard && canOperate && session == name && AXIsProcessTrusted() && FullDiskAccess.isGranted()
     }
 
-    func invalidatePaste() { keys.registerPaste(nil) }
     @Published private(set) var diskStatus: FullDiskAccess.Status = .denied
     var diskGranted: Bool { diskStatus == .granted }
     @Published private(set) var trusted = false
@@ -40,7 +39,7 @@ final class FinderModules: ObservableObject {
     var settings: FinderSettings {
         let operations = clipboard && canOperate
         return FinderSettings(types: newFile && canCreate ? types : [], clipboard: operations,
-                              refresh: refreshMenu && extensionEnabled, cutSession: operations ? session?.name : nil,
+                              refresh: refreshMenu && extensionEnabled, operationSession: operations ? session : nil,
                               fullDiskAccess: diskGranted)
     }
 
@@ -102,7 +101,7 @@ final class FinderModules: ObservableObject {
         }
         var active = false
         if clipboard && canCreate && granted {
-            if session == nil { session = CutSession() }
+            if session == nil { session = UUID().uuidString }
             if let session { active = keys.start(session) }
         } else {
             keys.stop()
@@ -134,12 +133,12 @@ final class FinderModules: ObservableObject {
         let directory = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Containers/io.github.candy13-gh.Winify.Finder/Data/tmp", isDirectory: true)
         let path = GrantChannel.path(in: directory, id: id)
-        let create = newFile && canCreate, paste = clipboard && canOperate
+        let create = newFile && canCreate, operations = clipboard && canOperate
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             try? GrantChannel.respond(path: path, to: plugin) { data in
                 let request = try PropertyListDecoder().decode(FolderRequest.self, from: data)
                 if request.purpose != .reportError {
-                    guard (request.purpose == .create ? create : paste), FullDiskAccess.isGranted()
+                    guard (request.purpose == .create ? create : operations), FullDiskAccess.isGranted()
                     else { throw GrantChannel.Failure.peer }
                 }
                 switch request.purpose {
@@ -153,7 +152,7 @@ final class FinderModules: ObservableObject {
                     // A confirmation can stay open indefinitely. Acknowledge the
                     // authenticated request without holding the socket open.
                     let queued = DispatchQueue.main.sync { [weak self] in
-                        guard let self, self.canRemove(name), !self.removalInProgress else { return false }
+                        guard let self, self.acceptsOperation(name), !self.removalInProgress else { return false }
                         Task { @MainActor in
                             await self.removeSelection(selection, permanent: request.purpose == .deleteImmediately,
                                                        sessionName: name)
@@ -161,25 +160,16 @@ final class FinderModules: ObservableObject {
                         return true
                     }
                     return queued ? FolderRequest.accepted : FolderRequest.declined
-                case .finderPaste, .finderMove:
-                    guard request.folders.count == 1, let count = request.pasteboardCount,
-                          let name = request.sessionName else {
-                        return FolderRequest.declined
+                case .finderCopy, .finderCut, .finderPaste:
+                    guard let name = request.sessionName else { return FolderRequest.declined }
+                    let queued = DispatchQueue.main.sync { [weak self] in
+                        guard let self, self.acceptsOperation(name), !self.removalInProgress else { return false }
+                        return self.keys.enqueue(request)
                     }
-                    let sent = DispatchQueue.main.sync { [weak self] in
-                        self?.keys.pasteFromMenu(to: request.folders[0], count: count,
-                                                  moving: request.purpose == .finderMove, sessionName: name) == true
-                    }
-                    return sent ? FolderRequest.accepted : FolderRequest.declined
-                case .registerUndo:
-                    guard let token = request.undoToken, request.folders.isEmpty else { throw GrantChannel.Failure.peer }
-                    DispatchQueue.main.async { [weak self] in self?.keys.registerPaste(token) }
-                    return FolderRequest.accepted
-                case .create, .paste: break
+                    return queued ? FolderRequest.accepted : FolderRequest.declined
+                case .create:
+                    return try request.reply(allowedRoot: FullDiskAccess.root)
                 }
-                let reply = try request.reply(allowedRoot: FullDiskAccess.root)
-                DispatchQueue.main.async { [weak self] in self?.keys.registerPaste(nil) }
-                return reply
             }
         }
     }

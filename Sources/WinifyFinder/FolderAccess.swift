@@ -27,9 +27,9 @@ enum FolderAccess {
         }
     }
 
-    @MainActor static func grants(_ folders: [URL], purpose: FolderRequest.Purpose) async throws -> [Grant] {
+    @MainActor static func grants(_ folders: [URL]) async throws -> [Grant] {
         guard fullDiskAccess else { throw MissingAccess() }
-        let request = FolderRequest(purpose: purpose, folders: folders)
+        let request = FolderRequest(purpose: .create, folders: folders)
         let data = try await exchange(request)
         guard fullDiskAccess else { throw MissingAccess() }
         return try resolve(data, folders: folders)
@@ -41,20 +41,12 @@ enum FolderAccess {
         guard try await exchange(request) == FolderRequest.accepted else { throw GrantChannel.Failure.transfer }
     }
 
-    static func requestFinderPaste(to folder: URL, count: Int, moving: Bool, session: String) async throws -> Bool {
-        let request = FolderRequest(purpose: moving ? .finderMove : .finderPaste, folders: [folder],
-                                    pasteboardCount: count, sessionName: session)
-        let reply = try await exchange(request)
-        if reply == FolderRequest.declined { return false }
-        guard reply == FolderRequest.accepted else { throw GrantChannel.Failure.transfer }
-        return true
+    struct CommandUnavailable: LocalizedError {
+        var errorDescription: String? { "请在访达中重新选择项目或目标位置，再试一次。" }
     }
 
-    // Only the verified host receives the single-use undo token. Paths
-    // and file identities stay in the extension that performed the paste.
-    static func registerUndo(_ token: UUID) async throws {
-        let request = FolderRequest(purpose: .registerUndo, folders: [], undoToken: token)
-        guard try await exchange(request) == FolderRequest.accepted else { throw GrantChannel.Failure.transfer }
+    static func requestCommand(_ request: FolderRequest) async throws {
+        guard try await exchange(request) == FolderRequest.accepted else { throw CommandUnavailable() }
     }
 
     static func report(_ error: Error, title: String) async {

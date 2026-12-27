@@ -4,7 +4,7 @@ import Carbon.HIToolbox
 
 enum FinderMove {
     enum Command {
-        case copy, paste, move, undo
+        case copy, paste, move
 
         func matches(character: String?, modifiers: Int?) -> Bool {
             // Command is implicit. Option distinguishes Move from Paste and Copy Path from Copy.
@@ -12,7 +12,6 @@ enum FinderMove {
             case .copy: return character?.uppercased() == "C" && modifiers == 0
             case .paste: return character?.uppercased() == "V" && modifiers == 0
             case .move: return character?.uppercased() == "V" && modifiers == 2
-            case .undo: return character?.uppercased() == "Z" && modifiers == 0
             }
         }
     }
@@ -55,15 +54,22 @@ enum FinderMove {
         return current.standardizedFileURL.path == folder.standardizedFileURL.path
     }
 
-    static func undoTitle(in finder: AXUIElement) -> String? {
-        guard let item = command(.undo, in: finder) else { return nil }
-        return attribute(item, kAXTitleAttribute) as? String
+    // Finder determines the paste target from its own selection. In column
+    // view the selected folder can itself already be the current directory.
+    static func matchesContext(_ current: URL?, folder: URL, selected: Bool) -> Bool {
+        matchesDestination(current, folder: folder) ||
+            (selected && matchesDestination(current, folder: folder.deletingLastPathComponent()))
     }
 
-    static func copyEvents(marker: Int64) -> [CGEvent] {
-        let c = CGKeyCode(kVK_ANSI_C)
-        guard let down = CGEvent(keyboardEventSource: nil, virtualKey: c, keyDown: true),
-              let up = CGEvent(keyboardEventSource: nil, virtualKey: c, keyDown: false) else { return [] }
+    static func needsShortcut(after result: AXError?) -> Bool {
+        result != .success && result != .cannotComplete
+    }
+
+    static func shortcut(_ action: Command, marker: Int64, restoring flags: CGEventFlags) -> [CGEvent] {
+        if action == .move { return moveEvents(marker: marker, restoring: flags) }
+        let key = CGKeyCode(action == .copy ? kVK_ANSI_C : kVK_ANSI_V)
+        guard let down = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: true),
+              let up = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: false) else { return [] }
         for event in [down, up] {
             event.flags = .maskCommand
             event.setIntegerValueField(.eventSourceUserData, value: marker)
@@ -80,7 +86,7 @@ enum FinderMove {
     // Some Finder versions expose the alternate only while Option is down.
     // Send a balanced modifier sequence to Finder alone, separate from the
     // original V event. Never inject a system-wide modifier.
-    static func events(marker: Int64, restoring flags: CGEventFlags) -> [CGEvent] {
+    private static func moveEvents(marker: Int64, restoring flags: CGEventFlags) -> [CGEvent] {
         guard let option = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Option), keyDown: true),
               let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),
               let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false),

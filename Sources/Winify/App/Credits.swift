@@ -58,7 +58,7 @@ struct Credit: Identifiable {
         Credit("DotQuit", "nodemt/DotQuit", "4355c73abfa0e681ab2c924880cc965f3a771040",
                "窗口关闭后的延迟检查", .gpl),
         Credit("Woosh", "notdanna/woosh", "431f69312c9cf4242a3a0665f4358839445af5fe",
-               "窗口缩放、关窗退出与图片粘贴", .gplPlus),
+               "窗口缩放与关窗退出", .gplPlus),
         Credit("FindFix", "j0di3x/FindFix", "09562cdc8832eceed921987f4c77ad5220278245",
                "识别窗口绿灯与删除确认", .gpl),
         Credit("BetterGreenButton", "Myraas/BetterGreenButton", "078a7661238e3d5777b4b33302b5e6931df4feec",

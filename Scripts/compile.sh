@@ -8,7 +8,7 @@ case "${1:-release}" in
     release)
         swiftc "${flags[@]}" -O -whole-module-optimization "${sources[@]}" -o .build/Winify
         swiftc "${flags[@]}" -O -application-extension -module-name WinifyFinder \
-            Sources/WinifyFinder/*.swift Sources/Winify/Modules/Finder/{NewFileRules,CutSession,GrantChannel,FileIdentity,FinderSound,PasteContent}.swift \
+            Sources/WinifyFinder/*.swift Sources/Winify/Modules/Finder/{NewFileRules,GrantChannel,FinderClipboard}.swift \
             -Xlinker -e -Xlinker _NSExtensionMain -o .build/WinifyFinder ;;
     test) swiftc "${flags[@]}" -D WINIFY_TEST "${sources[@]}" Sources/WinifyFinder/*.swift Tests/WinifyTests/*.swift -o .build/WinifyTests ;;
     *) exit 2 ;;

@@ -28,8 +28,6 @@ struct FinderModuleView: View {
                 VStack(spacing: 0) {
                     instruction("scissors", "剪切、复制、粘贴", "⌘X  /  ⌘C  /  ⌘V")
                     Divider()
-                    instruction("doc.on.clipboard", "粘贴文字或图片", "保存为 TXT 或 PNG")
-                    Divider()
                     instruction("trash", "删除", "移至废纸篓，按住 ⇧ 点击可彻底删除")
                 }.padding(.horizontal, 15).panelSurface()
             case .refresh:

@@ -137,10 +137,9 @@ enum GrantChannel {
 }
 
 struct FolderRequest: Codable {
-    enum Purpose: String, Codable { case create, paste, finderPaste, finderMove, registerUndo, trash, deleteImmediately, reportError }
+    enum Purpose: String, Codable { case create, finderCopy, finderCut, finderPaste, trash, deleteImmediately, reportError }
     let purpose: Purpose
     let folders: [URL]
-    var undoToken: UUID? = nil
     var pasteboardCount: Int? = nil
     var selection: [URL]? = nil
     var sessionName: String? = nil
@@ -149,7 +148,7 @@ struct FolderRequest: Codable {
         let title: String
         let detail: String
     }
-    var awaitingGrant: Bool { purpose == .create || purpose == .paste }
+    var awaitingGrant: Bool { purpose == .create }
     static let accepted = Data([1])
     static let declined = Data([0])
 
@@ -157,7 +156,7 @@ struct FolderRequest: Codable {
     // No disk-wide security-scoped bookmark is ever passed to the extension.
     func reply(allowedRoot: URL) throws -> Data {
         let root = allowedRoot.standardizedFileURL.pathComponents
-        guard !folders.isEmpty, folders.count <= 1024 else { throw GrantChannel.Failure.transfer }
+        guard purpose == .create, folders.count == 1 else { throw GrantChannel.Failure.transfer }
         let bookmarks = try folders.map { folder -> Data in
             guard folder.isFileURL, folder.host?.isEmpty != false,
                   folder.standardizedFileURL.path != "/",
