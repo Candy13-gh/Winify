@@ -4,6 +4,9 @@ import UniformTypeIdentifiers
 struct WindowAppIcon: View {
     enum Size: CGFloat { case compact = 16, large = 58 }
 
+    private static let badgeFill = Color(.sRGB, red: 1, green: 189.0 / 255, blue: 46.0 / 255)
+    private static let badgeInk = Color(.sRGB, red: 98.0 / 255, green: 62.0 / 255, blue: 6.0 / 255)
+
     let image: NSImage
     let size: Size
     let minimized: Bool
@@ -24,10 +27,10 @@ struct WindowAppIcon: View {
                 if minimized {
                     let compact = size == .compact
                     let diameter: CGFloat = compact ? 10 : 18
-                    Circle().fill(Color(white: 0.34))
+                    Circle().fill(Self.badgeFill)
                         .frame(width: diameter, height: diameter)
                         .overlay(Circle().strokeBorder(.white.opacity(0.8), lineWidth: 1))
-                        .overlay(Capsule().fill(.white).frame(width: diameter / 2, height: compact ? 1.5 : 2))
+                        .overlay(Capsule().fill(Self.badgeInk).frame(width: diameter / 2, height: compact ? 1.5 : 2))
                         .offset(x: compact ? 2 : 0, y: compact ? 2 : 0)
                         .accessibilityLabel("已最小化")
                 }
