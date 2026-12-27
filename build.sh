@@ -52,8 +52,8 @@ swiftc -module-cache-path "$PWD/.build/SwiftCache" -swift-version 5 -target "$(u
     -parse-as-library Scripts/RenderIcon.swift -o .build/RenderIcon
 .build/RenderIcon Sources/Winify/Assets/Winify.png "$stage/Winify.iconset"
 iconutil -c icns "$stage/Winify.iconset" -o "$resources/Winify.icns"
-plutil -lint "$bundle/Contents/Info.plist"
-codesign --force --sign "$identity" --timestamp=none --options runtime "$bundle"
+plutil -lint "$bundle/Contents/Info.plist" Resources/Winify.entitlements
+codesign --force --sign "$identity" --timestamp=none --options runtime --entitlements Resources/Winify.entitlements "$bundle"
 codesign --verify --deep --strict --verbose=2 "$bundle"
 if [[ "$identity" != - ]]; then
     for item in "$finder" "$bundle"; do

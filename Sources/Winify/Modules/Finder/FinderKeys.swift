@@ -222,6 +222,28 @@ final class FinderKeys {
                 token: ticket, keyboardView: keyboardView)
     }
 
+    @MainActor private func pasteToDesktop(_ paste: DesktopPaste, target: Target, count: Int, token: Int) async {
+        let available = await Task.detached(priority: .userInitiated) { paste.available() }.value
+        guard ticket == token else { return }
+        guard available, app?.isTerminated == false, NSPasteboard.general.changeCount == count,
+              FinderMove.uninterrupted(since: target.menuUptime) else {
+            // No Apple event was sent. The existing route rechecks the board,
+            // the original click and Finder focus before issuing any command.
+            return request(paste.move ? .move : .paste, count: count, target: target, token: token, attempt: 1)
+        }
+        cutCount = nil
+        pasting = false
+        log.notice("Finder desktop command requested, move: \(paste.move, privacy: .public)")
+        let result = await Task.detached(priority: .userInitiated) { paste.send() }.value
+        guard result != 0 else { return }
+        log.notice("Finder desktop command returned \(result, privacy: .public)")
+        guard ticket == token, result != userCanceledErr else { return }
+        let detail = result == errAEEventNotPermitted
+            ? "未获控制访达的授权，请重新选择文件后粘贴。"
+            : "请先检查桌面和来源文件夹。访达未确认操作完成，Winify 没有重复执行。"
+        FinderNotice.show("无法确认粘贴结果", detail)
+    }
+
     private func request(_ action: FinderMove.Command, count: Int, target: Target?, token: Int,
                          keyboardView: FinderMove.FileView? = nil, attempt: Int = 0) {
         // A context menu can still be tracking when Finder Sync calls back.
@@ -248,6 +270,17 @@ final class FinderKeys {
             let lostFocus = "访达焦点不在文件区域，请点击文件或空白处后重试。"
             let moved = "无法确认原来的粘贴位置，请在目标位置重新粘贴。"
             guard NSPasteboard.general.changeCount == count else { return stopRequest(changed) }
+            if attempt == 0, let target, desktopPaste, !app.isTerminated,
+               self.focusedFileView(pasting: false)?.desktop != true,
+               FinderMove.uninterrupted(since: target.menuUptime),
+               let files = DesktopPaste.files(on: .general, count: count) {
+                let paste = DesktopPaste(files: files, destination: target.folder,
+                                         move: action == .move, pid: app.processIdentifier)
+                Task { @MainActor in
+                    await self.pasteToDesktop(paste, target: target, count: count, token: token)
+                }
+                return
+            }
             guard app.isActive, !app.isTerminated else { return waitForFocus(inactive) }
             let isKeyboardPaste = action != .copy && target == nil
             func matchesTarget(_ view: FinderMove.FileView) -> Bool {

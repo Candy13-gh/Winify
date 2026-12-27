@@ -177,6 +177,7 @@ enum AutoQuitTests {
         finder.refreshMenu = false
         precondition(finder.settings.message == "off")
         try checkNewFiles()
+        try checkDesktopPaste()
         try checkRemovals()
         print("PASS  module catalog, enable, disable, persistence")
 
@@ -683,6 +684,55 @@ enum AutoQuitTests {
         precondition(WinifyFinder.menu(.init(), background: true, target: target) == nil)
         precondition(WinifyFinder.menu(.init(refresh: true), background: false, target: target) == nil)
         precondition(!FolderAccess.fullDiskAccess)
+    }
+
+    static func checkDesktopPaste() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let dest = dir.appendingPathComponent("Target", isDirectory: true)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: dir) }
+        try fm.createDirectory(at: dest, withIntermediateDirectories: false)
+        let a = dir.appendingPathComponent("A 1.txt")
+        let b = dir.appendingPathComponent("B", isDirectory: true)
+        let link = dir.appendingPathComponent("link")
+        try Data([1]).write(to: a)
+        try fm.createDirectory(at: b, withIntermediateDirectories: false)
+        try fm.createSymbolicLink(at: link, withDestinationURL: a)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        board.clearContents()
+        precondition(board.writeObjects([a as NSURL, b as NSURL]))
+        let count = board.changeCount
+        precondition(DesktopPaste.files(on: board, count: count)?.map(\.path) == [a.path, b.path])
+        board.clearContents()
+        board.setString("other", forType: .string)
+        precondition(DesktopPaste.files(on: board, count: count) == nil)
+        precondition(DesktopPaste.files(on: board, count: board.changeCount) == nil)
+        func plan(_ files: [URL], move: Bool = false) -> DesktopPaste {
+            DesktopPaste(files: files, destination: dest, move: move, pid: getpid())
+        }
+        for move in [false, true] {
+            let transfer = plan([a, b], move: move)
+            precondition(transfer.canAddressDirectly())
+            let event = transfer.event()
+            precondition(event.eventID == AEEventID(move ? kAEMove : kAEClone))
+            let urls = event.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))!
+            precondition(urls.numberOfItems == 2)
+            precondition(urls.atIndex(1)?.fileURLValue?.path == a.path)
+            precondition(urls.atIndex(2)?.fileURLValue?.path == b.path)
+            precondition(event.paramDescriptor(forKeyword: AEKeyword(keyAEInsertHere))?.fileURLValue?.path == dest.path)
+            precondition(event.paramDescriptor(forKeyword: AEKeyword(keyAEReplacing))?.booleanValue == false)
+        }
+        for invalid in [[], [link], [a, a], [a, link], [dir.appendingPathComponent("missing")]] {
+            precondition(!plan(invalid).canAddressDirectly())
+        }
+        let conflict = dest.appendingPathComponent(a.lastPathComponent)
+        try Data([2]).write(to: conflict)
+        precondition(!plan([a, b]).canAddressDirectly())
+        precondition(!plan([conflict]).canAddressDirectly())
+        precondition(!plan([a], move: true).canAddressDirectly())
+        print("PASS  direct Finder desktop copy and move preserve file lists, reject collisions and stale pasteboards")
     }
 
     static func checkRemovals() throws {

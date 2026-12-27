@@ -7,11 +7,13 @@
     <key>CFBundleName</key><string>Winify</string>
     <key>CFBundleDisplayName</key><string>Winify</string>
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
-    <key>CFBundleVersion</key><string>67</string>
+    <key>CFBundleVersion</key><string>68</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleIconFile</key><string>Winify</string>
     <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
     <key>LSUIElement</key><true/>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>在桌面右键粘贴时，Winify 可让访达直接复制或移动文件到桌面，保留原窗口焦点和访达撤销记录。</string>
     <key>NSDesktopFolderUsageDescription</key>
     <string>Winify 需要访问“桌面”来执行你选择的新建、复制、粘贴、移动或删除操作。粘贴文字和图片会在这里保存为 TXT 和 PNG 文件。</string>
     <key>NSDocumentsFolderUsageDescription</key>

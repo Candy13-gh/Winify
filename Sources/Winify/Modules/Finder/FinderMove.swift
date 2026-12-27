@@ -80,7 +80,7 @@ enum FinderMove {
         return identifier == "FinderWindow" && (document == nil || (document as? String) == "")
     }
 
-    private static func uninterrupted(since time: TimeInterval) -> Bool {
+    static func uninterrupted(since time: TimeInterval) -> Bool {
         let elapsed = ProcessInfo.processInfo.systemUptime - time
         return elapsed >= 0 && elapsed < 1.2 &&
             [CGEventType.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown].allSatisfy {
