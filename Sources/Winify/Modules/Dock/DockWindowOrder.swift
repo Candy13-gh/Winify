@@ -44,9 +44,9 @@ final class DockWindowOrder {
         }
         let retained = known.compactMap(take)
         let recent = created.compactMap(take)
-        // Existing windows have no creation timestamp. Use back-to-front for
+        // Existing windows have no creation timestamp. Use front-to-back for
         // the initial batch and for apps missing creation notifications.
-        let windows = retained + remaining.reversed() + recent
+        let windows = recent.reversed() + remaining + retained
         known = windows.map(\.element)
         created.removeAll()
         return DockWindows(app: snapshot.app, root: snapshot.root, icon: snapshot.icon,

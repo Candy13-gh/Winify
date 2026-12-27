@@ -198,7 +198,7 @@ extension AutoQuitTests {
         pump()
         let raw = inspect(.choose)
         let group = order.arrange(raw)
-        precondition(group.windows.map(\.title) == [first.title, second.title])
+        precondition(group.windows.map(\.title) == [second.title, first.title])
         precondition(group.dockTitle == "Visual Studio Code")
         let screen = NSScreen.screens[0].visibleFrame
         let icon = CGRect(x: screen.midX - 24, y: screen.minY - 48, width: 48, height: 48)
@@ -305,11 +305,11 @@ extension AutoQuitTests {
         // A front-to-back list can reverse even if both windows have the same title.
         let flipped = DockWindows(app: app, root: group.root, icon: tile, windows: group.windows.reversed(),
                                   action: .choose, dockTitle: group.dockTitle)
-        precondition(order.arrange(flipped).windows.map(\.title) == [first.title, second.title])
+        precondition(order.arrange(flipped).windows.map(\.title) == [second.title, first.title])
         let reordered = order.arrange(minimized)
-        precondition(reordered.windows.map(\.title) == [first.title, second.title])
-        precondition(reordered.windows[1].minimized)
-        print("PASS  Dock keeps creation order after focus and minimization")
+        precondition(reordered.windows.map(\.title) == [second.title, first.title])
+        precondition(reordered.windows[0].minimized)
+        print("PASS  Dock keeps oldest windows at the bottom after focus and minimization")
         let candidates = SwitchWindow.inspect(.current, front: getpid(), deadline: .now() + 1)
         guard let target = candidates.first(where: { $0.title == second.title && $0.minimized }) else {
             fatalError("Minimized window missing from switcher")
@@ -339,7 +339,8 @@ extension AutoQuitTests {
         defer { third.close() }
         pump()
         let duplicate = order.arrange(inspect(.choose))
-        precondition(duplicate.windows.count == 3 && duplicate.windows.last?.title == first.title)
+        precondition(duplicate.windows.count == 3 && duplicate.windows.first?.title == third.title)
+        precondition(CFEqual(duplicate.windows[2].element, group.windows[1].element))
         final class CancelClose: NSObject, NSWindowDelegate {
             var requests = 0
             func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -349,24 +350,24 @@ extension AutoQuitTests {
         }
         let cancel = CancelClose()
         third.delegate = cancel
-        clickClose(duplicate, index: 2) {
+        clickClose(duplicate, index: 0) {
             first.makeKeyAndOrderFront(nil)
             pump()
         }
         precondition(cancel.requests == 1 && third.isVisible && first.isVisible)
         print("PASS  red light respects native cancellation after focus changes")
         third.delegate = nil
-        clickClose(duplicate, index: 2)
+        clickClose(duplicate, index: 0)
         precondition(first.isVisible && second.isVisible && !third.isVisible, "Must target the exact background window")
-        duplicate.perform(.close(2))
+        duplicate.perform(.close(0))
         pump()
         precondition(first.isVisible && second.isVisible)
         print("PASS  red light closes only the targeted same-title background window and ignores stale clicks")
         second.miniaturize(nil)
         pump()
         let reduced = order.arrange(inspect(.choose))
-        precondition(reduced.windows.count == 2 && reduced.windows[1].minimized)
-        clickClose(reduced, index: 1)
+        precondition(reduced.windows.count == 2 && reduced.windows[0].minimized)
+        clickClose(reduced, index: 0)
         precondition(first.isVisible && !second.isVisible && !second.isMiniaturized)
         print("PASS  red light closes the minimized test window")
     }
