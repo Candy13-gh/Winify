@@ -51,7 +51,7 @@ enum FolderAccess {
     }
 
     // Only the verified host receives the single-use undo token. Paths
-    // and file identities stay in the extension that performed the move.
+    // and file identities stay in the extension that performed the paste.
     static func registerUndo(_ token: UUID) async throws {
         let request = FolderRequest(purpose: .registerUndo, folders: [], undoToken: token)
         guard try await exchange(request) == FolderRequest.accepted else { throw GrantChannel.Failure.transfer }

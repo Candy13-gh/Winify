@@ -32,11 +32,11 @@ final class FinderKeys {
     private var moving = false
     private var ticket = 0
     private var held = Set<Int>()
-    private var lastMove: (id: UUID, nativeUndo: String?)?
+    private var lastPaste: (id: UUID, nativeUndo: String?)?
 
-    func registerMove(_ id: UUID?) {
-        guard let root, let id else { lastMove = nil; return }
-        lastMove = (id, FinderMove.undoTitle(in: root))
+    func registerPaste(_ id: UUID?) {
+        guard let root, let id else { lastPaste = nil; return }
+        lastPaste = (id, FinderMove.undoTitle(in: root))
     }
 
     static func handles(_ roles: [String], window: String?) -> Bool {
@@ -50,14 +50,14 @@ final class FinderKeys {
              ["AXGroup", "AXWindow", "AXSplitGroup"].contains(roles.first ?? ""))
     }
 
-    static func route(_ code: Int, flags: CGEventFlags, files: Bool, cut: Bool, hasMove: Bool = false) -> Route {
+    static func route(_ code: Int, flags: CGEventFlags, files: Bool, cut: Bool, hasPaste: Bool = false) -> Route {
         guard flags.intersection([.maskShift, .maskControl, .maskCommand, .maskAlternate, .maskSecondaryFn]) == .maskCommand,
               files else { return .pass }
         switch code {
         case kVK_ANSI_X: return .cut
         case kVK_ANSI_C: return .copy
         case kVK_ANSI_V where cut: return .move
-        case kVK_ANSI_Z where hasMove && !cut: return .undo
+        case kVK_ANSI_Z where hasPaste && !cut: return .undo
         default: return .pass
         }
     }
@@ -97,7 +97,7 @@ final class FinderKeys {
         app = nil
         root = nil
         session = nil
-        lastMove = nil
+        lastPaste = nil
         pending = nil
         localCut = nil
         moving = false
@@ -120,19 +120,19 @@ final class FinderKeys {
         if event.getIntegerValueField(.keyboardEventAutorepeat) != 0 { return held.contains(code) }
         held.remove(code)
         guard event.flags.contains(.maskCommand), app?.isActive == true else { return false }
-        if lastMove != nil && [kVK_Delete, kVK_ANSI_D, kVK_ANSI_N, kVK_ANSI_V].contains(code) {
-            lastMove = nil
+        if lastPaste != nil && [kVK_Delete, kVK_ANSI_D, kVK_ANSI_N, kVK_ANSI_V].contains(code) {
+            lastPaste = nil
         }
         if code == kVK_ANSI_Z {
-            guard let move = lastMove, pending == nil, !moving,
+            guard let paste = lastPaste, pending == nil, !moving,
                   Self.route(code, flags: event.flags, files: true,
-                             cut: isCut(NSPasteboard.general.changeCount, in: session), hasMove: true) == .undo,
+                             cut: isCut(NSPasteboard.general.changeCount, in: session), hasPaste: true) == .undo,
                   fileViewFocused(pasting: true), let root else { return false }
-            lastMove = nil
-            // Give a newer native Finder operation priority over our last menu move.
-            guard move.nativeUndo == FinderMove.undoTitle(in: root) else { return false }
+            lastPaste = nil
+            // Give a newer native Finder operation priority over our last menu paste.
+            guard paste.nativeUndo == FinderMove.undoTitle(in: root) else { return false }
             DistributedNotificationCenter.default().postNotificationName(
-                FinderSettings.undo, object: move.id.uuidString, userInfo: nil, deliverImmediately: true)
+                FinderSettings.undo, object: paste.id.uuidString, userInfo: nil, deliverImmediately: true)
             held.insert(code)
             return true
         }
@@ -220,7 +220,7 @@ final class FinderKeys {
         // A timeout may mean Finder is showing a conflict dialog. Never replay.
         guard result == .success || result == .cannotComplete else { return false }
         localCut = nil
-        lastMove = nil
+        lastPaste = nil
         if moveFiles && session.matches(count) { session.cancel() }
         log.notice("Requested native Finder paste, moving: \(moveFiles, privacy: .public)")
         return true

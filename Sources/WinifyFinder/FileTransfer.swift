@@ -1,5 +1,37 @@
 import AppKit
 
+// Finder normally chooses the name. For direct copies, read the user's
+// localized duplicate suffixes, even if the extension itself runs in English.
+struct FinderCopyName {
+    let first: String
+    let numbered: String
+
+    static let current: Self = {
+        let finder = Bundle(path: "/System/Library/CoreServices/Finder.app")
+        let language = Bundle.preferredLocalizations(from: finder?.localizations ?? [],
+                                                      forPreferences: Locale.preferredLanguages).first
+        let strings = language.flatMap { finder?.resourceURL?.appendingPathComponent($0 + ".lproj") }
+            .flatMap(Bundle.init(url:))
+        let chinese = Locale.preferredLanguages.first?.hasPrefix("zh") == true
+        let fallback = chinese ? Self(first: "_副本", numbered: "_副本^=0") : Self(first: " copy", numbered: " copy ^=0")
+        func suffix(_ key: String) -> String? {
+            guard let value = strings?.localizedString(forKey: key, value: nil, table: "LocalizableMerged"),
+                  value.hasPrefix("^=1"), !value.contains("/"), value.count > 3 else { return nil }
+            return String(value.dropFirst(3))
+        }
+        guard let first = suffix("N4_V1"), let numbered = suffix("N4_V2"),
+              numbered.contains("^=0") else { return fallback }
+        return Self(first: first, numbered: numbered)
+    }()
+
+    func name(_ original: String, isFolder: Bool, index: Int) -> String {
+        let ext = isFolder ? "" : (original as NSString).pathExtension
+        let stem = ext.isEmpty ? original : (original as NSString).deletingPathExtension
+        let suffix = index == 1 ? first : numbered.replacingOccurrences(of: "^=0", with: String(index))
+        return stem + suffix + (ext.isEmpty ? "" : "." + ext)
+    }
+}
+
 struct FileTransfer {
     let sources: [URL]
     let folder: URL
@@ -15,7 +47,7 @@ struct FileTransfer {
         }
     }
 
-    @discardableResult func run(feedback: (FinderSound) -> Void) throws -> [MovedItem] {
+    @discardableResult func run(feedback: (FinderSound) -> Void) throws -> [PastedItem] {
         let files = FileManager.default
         guard folder.isFileURL, !sources.isEmpty else { throw Failure.invalid }
         let destination = folder.resolvingSymlinksInPath().standardizedFileURL
@@ -40,7 +72,8 @@ struct FileTransfer {
                 parent = next
             }
         }
-        var moved = [MovedItem]()
+        var pasted = [PastedItem]()
+        let destinationID = try FileIdentity(folder)
         for source in sources {
             if moving && source.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path == destination.path {
                 continue
@@ -49,57 +82,99 @@ struct FileTransfer {
             let ext = (name as NSString).pathExtension
             let base = (name as NSString).deletingPathExtension
             var target = folder.appendingPathComponent(name, isDirectory: false)
-            var index = 2
+            var index = 1
+            let info = try source.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
+            let isFolder = info.isDirectory == true && info.isPackage != true
             while files.fileExists(atPath: target.path) {
-                let numbered = base + " (\(index))" + (ext.isEmpty ? "" : "." + ext)
+                guard index < 10000 else { throw CocoaError(.fileWriteFileExists) }
+                let numbered = moving
+                    ? base + " (\(index + 1))" + (ext.isEmpty ? "" : "." + ext)
+                    : FinderCopyName.current.name(name, isFolder: isFolder, index: index)
                 target = folder.appendingPathComponent(numbered, isDirectory: false)
                 index += 1
-                if index > 10000 { throw CocoaError(.fileWriteFileExists) }
             }
+            let action: PastedItem.Action
             if moving {
-                let parent = try MovedItem.Identity(source.deletingLastPathComponent())
+                action = .move(source, try FileIdentity(source.deletingLastPathComponent()))
                 try files.moveItem(at: source, to: target)
-                moved.append(try MovedItem(original: source, parent: parent, target: target,
-                                           identity: MovedItem.Identity(target)))
-            } else { try files.copyItem(at: source, to: target) }
+            } else {
+                try files.copyItem(at: source, to: target)
+                action = .copy(try PastedItem.CopyStamp(target))
+            }
+            pasted.append(try PastedItem(action: action, target: target, parent: destinationID,
+                                         identity: FileIdentity(target)))
         }
-        // Moving within the same folder is a no-op.
-        if !moving || !moved.isEmpty { feedback(.paste) }
-        return moved
+        if !pasted.isEmpty { feedback(.paste) }
+        return pasted
     }
 }
 
-struct MovedItem {
-    typealias Identity = FileIdentity
+struct PastedItem {
+    struct CopyStamp: Equatable {
+        let size: off_t
+        let seconds: Int
+        let nanos: Int
+
+        init(_ url: URL) throws {
+            var info = stat()
+            guard lstat(url.path, &info) == 0 else { throw Failure.changed }
+            size = info.st_size
+            seconds = info.st_mtimespec.tv_sec
+            nanos = info.st_mtimespec.tv_nsec
+        }
+    }
+
+    enum Action {
+        case move(URL, FileIdentity)
+        case copy(CopyStamp)
+    }
 
     enum Failure: LocalizedError {
         case changed, occupied
         var errorDescription: String? {
             switch self {
-            case .changed: return "移动的项目或原文件夹已变更，无法安全地移回。"
+            case .changed: return "项目或所在文件夹已变更，无法安全撤销粘贴。"
             case .occupied: return "原位置已有同名项目，无法移回。"
             }
         }
     }
 
-    let original: URL
-    let parent: Identity
+    let action: Action
     let target: URL
-    let identity: Identity
+    let parent: FileIdentity
+    let identity: FileIdentity
 
-    private func validate() throws {
-        guard try Identity(target) == identity,
-              try Identity(original.deletingLastPathComponent()) == parent else { throw Failure.changed }
-        var info = stat()
-        guard lstat(original.path, &info) != 0, errno == ENOENT else { throw Failure.occupied }
+    var folders: [URL] {
+        var result = [target.deletingLastPathComponent()]
+        if case .move(let source, _) = action { result.append(source.deletingLastPathComponent()) }
+        return result
     }
 
-    static func restore(_ items: [Self]) throws {
-        // Check the entire batch before moving anything, including numbered destinations.
+    private func validate() throws {
+        guard try FileIdentity(target) == identity,
+              try FileIdentity(target.deletingLastPathComponent()) == parent else { throw Failure.changed }
+        switch action {
+        case .copy(let stamp):
+            guard try CopyStamp(target) == stamp else { throw Failure.changed }
+        case .move(let source, let originalParent):
+            guard try FileIdentity(source.deletingLastPathComponent()) == originalParent else { throw Failure.changed }
+            var info = stat()
+            guard lstat(source.path, &info) != 0, errno == ENOENT else { throw Failure.occupied }
+        }
+    }
+
+    static func restore(_ items: [Self], trash: (URL) throws -> Void = {
+        try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
+    }) throws {
+        // Validate the whole batch first. Undoing a copy never touches the
+        // source and never permanently deletes anything if trash is unavailable.
         for item in items { try item.validate() }
         for item in items.reversed() {
             try item.validate()
-            try FileManager.default.moveItem(at: item.target, to: item.original)
+            switch item.action {
+            case .move(let source, _): try FileManager.default.moveItem(at: item.target, to: source)
+            case .copy: try trash(item.target)
+            }
         }
     }
 }
@@ -108,13 +183,13 @@ struct MovedItem {
 // cut. Never treat external pasteboard metadata as permission to move files.
 @MainActor final class FileClipboard {
     private var cut: (count: Int, paths: [String])?
-    private var lastMove: (token: UUID, items: [MovedItem])?
+    private var lastPaste: (token: UUID, items: [PastedItem])?
     private var busy = false
     private var session: CutSession?
     func join(_ name: String?) {
         guard name != session?.name else { return }
         cut = nil
-        lastMove = nil
+        lastPaste = nil
         session = name.flatMap(CutSession.init(name:))
     }
 
@@ -164,7 +239,7 @@ struct MovedItem {
             defer { withExtendedLifetime(grants) {} }
             guard session === current, board.changeCount == count else { return }
             cancelCut()
-            lastMove = nil
+            lastPaste = nil
             try await payload.save(in: folder)
             return
         }
@@ -172,7 +247,7 @@ struct MovedItem {
         guard board.changeCount == count else { return }
         if board.name == .general, let current, FolderAccess.fullDiskAccess,
            try await FolderAccess.requestFinderPaste(to: folder, count: count, moving: job.moving, session: current.name) {
-            lastMove = nil
+            lastPaste = nil
             return
         }
         guard current === session, count == board.changeCount,
@@ -183,32 +258,32 @@ struct MovedItem {
         guard current === session, count == board.changeCount,
               isCut(count, urls: job.sources) == job.moving else { return }
         cancelCut()
-        lastMove = nil
-        let moved = try await Task.detached(priority: .userInitiated) {
+        lastPaste = nil
+        let pasted = try await Task.detached(priority: .userInitiated) {
             try job.run(feedback: { $0.play() })
         }.value
         if job.moving && board.changeCount == count { board.clearContents() }
         NSWorkspace.shared.noteFileSystemChanged(folder.path)
-        guard !moved.isEmpty, let current, current === session else { return }
+        guard !pasted.isEmpty, let current, current === session else { return }
         let token = UUID()
-        lastMove = (token, moved)
+        lastPaste = (token, pasted)
         do { try await FolderAccess.registerUndo(token) }
         catch {
-            lastMove = nil
-            NSLog("Winify: move succeeded but undo registration failed")
+            lastPaste = nil
+            NSLog("Winify: paste succeeded but undo registration failed")
         }
     }
 
     func undo(_ token: UUID) async throws {
-        guard !busy, let move = lastMove, move.token == token, let current = session else { return }
-        lastMove = nil
+        guard !busy, let paste = lastPaste, paste.token == token, let current = session else { return }
+        lastPaste = nil
         busy = true
         defer { busy = false }
-        let parents = Set(move.items.flatMap { [$0.target.deletingLastPathComponent(), $0.original.deletingLastPathComponent()] })
+        let parents = Set(paste.items.flatMap(\.folders))
         let grants = try await FolderAccess.grants(Array(parents), purpose: .paste)
         defer { withExtendedLifetime(grants) {} }
         guard current === session else { return }
-        try await Task.detached(priority: .userInitiated) { try MovedItem.restore(move.items) }.value
+        try await Task.detached(priority: .userInitiated) { try PastedItem.restore(paste.items) }.value
         for parent in parents { NSWorkspace.shared.noteFileSystemChanged(parent.path) }
     }
 }

@@ -147,7 +147,7 @@ extension FinderModules {
             guard canRemove(sessionName) else { return }
             let confirmed = await job.confirmRemoval()
             guard confirmed, canRemove(sessionName) else { return }
-            invalidateMove()
+            invalidatePaste()
             try await Task.detached(priority: .userInitiated) {
                 try job.run(confirmed: confirmed, feedback: { $0.play() })
             }.value

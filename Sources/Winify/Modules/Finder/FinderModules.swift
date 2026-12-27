@@ -17,7 +17,7 @@ final class FinderModules: ObservableObject {
         running && clipboard && canOperate && session?.name == name && AXIsProcessTrusted() && FullDiskAccess.isGranted()
     }
 
-    func invalidateMove() { keys.registerMove(nil) }
+    func invalidatePaste() { keys.registerPaste(nil) }
     @Published private(set) var diskStatus: FullDiskAccess.Status = .denied
     var diskGranted: Bool { diskStatus == .granted }
     @Published private(set) var trusted = false
@@ -173,12 +173,12 @@ final class FinderModules: ObservableObject {
                     return sent ? FolderRequest.accepted : FolderRequest.declined
                 case .registerUndo:
                     guard let token = request.undoToken, request.folders.isEmpty else { throw GrantChannel.Failure.peer }
-                    DispatchQueue.main.async { [weak self] in self?.keys.registerMove(token) }
+                    DispatchQueue.main.async { [weak self] in self?.keys.registerPaste(token) }
                     return FolderRequest.accepted
                 case .create, .paste: break
                 }
                 let reply = try request.reply(allowedRoot: FullDiskAccess.root)
-                DispatchQueue.main.async { [weak self] in self?.keys.registerMove(nil) }
+                DispatchQueue.main.async { [weak self] in self?.keys.registerPaste(nil) }
                 return reply
             }
         }

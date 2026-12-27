@@ -177,6 +177,7 @@ enum AutoQuitTests {
         precondition(finder.settings.message == "off")
         try checkNewFiles()
         try checkTransfers()
+        try checkCopyUndo()
         try checkRemovals()
         print("PASS  module catalog, enable, disable, persistence")
 
@@ -464,10 +465,10 @@ enum AutoQuitTests {
         precondition(FinderMove.Command.copy.matches(character: "c", modifiers: 0))
         precondition(!FinderMove.Command.copy.matches(character: "C", modifiers: 2))
         precondition(FinderKeys.route(kVK_ANSI_Z, flags: .maskCommand, files: true, cut: false) == .pass)
-        precondition(FinderKeys.route(kVK_ANSI_Z, flags: .maskCommand, files: true, cut: true, hasMove: true) == .pass)
-        precondition(FinderKeys.route(kVK_ANSI_Z, flags: .maskCommand, files: true, cut: false, hasMove: true) == .undo)
-        precondition(FinderKeys.route(kVK_ANSI_Z, flags: [.maskShift, .maskCommand], files: true, cut: false, hasMove: true) == .pass)
-        precondition(FinderKeys.route(kVK_ANSI_Z, flags: .maskCommand, files: false, cut: false, hasMove: true) == .pass)
+        precondition(FinderKeys.route(kVK_ANSI_Z, flags: .maskCommand, files: true, cut: true, hasPaste: true) == .pass)
+        precondition(FinderKeys.route(kVK_ANSI_Z, flags: .maskCommand, files: true, cut: false, hasPaste: true) == .undo)
+        precondition(FinderKeys.route(kVK_ANSI_Z, flags: [.maskShift, .maskCommand], files: true, cut: false, hasPaste: true) == .pass)
+        precondition(FinderKeys.route(kVK_ANSI_Z, flags: .maskCommand, files: false, cut: false, hasPaste: true) == .pass)
         print("PASS  Finder shortcuts, delayed copy, immediate paste, Move only, text fields and dialogs")
     }
 
@@ -687,13 +688,13 @@ enum AutoQuitTests {
         precondition(batch.count == 2)
         try Data([9]).write(to: a)
         do {
-            try MovedItem.restore(batch)
+            try PastedItem.restore(batch)
             fatalError("undo replaced an occupied name")
-        } catch MovedItem.Failure.occupied {}
+        } catch PastedItem.Failure.occupied {}
         let occupied = try Data(contentsOf: a)
         precondition(occupied == Data([9]) && !files.fileExists(atPath: b.path))
         try files.removeItem(at: a)
-        try MovedItem.restore(batch)
+        try PastedItem.restore(batch)
         let restored = try Data(contentsOf: a)
         precondition(restored == Data([3]) && files.fileExists(atPath: b.appendingPathComponent("child").path))
         let replaced = try FileTransfer(sources: [a], folder: target, moving: true).run(feedback: record)
@@ -701,11 +702,64 @@ enum AutoQuitTests {
         try files.moveItem(at: destination, to: target.appendingPathComponent("saved"))
         try Data([4]).write(to: destination)
         do {
-            try MovedItem.restore(replaced)
+            try PastedItem.restore(replaced)
             fatalError("undo moved a replacement")
-        } catch MovedItem.Failure.changed {}
+        } catch PastedItem.Failure.changed {}
         precondition(!files.fileExists(atPath: a.path) && files.fileExists(atPath: destination.path))
         print("PASS  multi-file copy, move, undo, conflicts, changed identities and no overwrites")
+    }
+
+    static func checkCopyUndo() throws {
+        let files = FileManager.default
+        let dir = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try files.createDirectory(at: dir, withIntermediateDirectories: false)
+        defer { try? files.removeItem(at: dir) }
+        let bin = dir.appendingPathComponent("undo-bin", isDirectory: true)
+        let folder = dir.appendingPathComponent("docs.v1", isDirectory: true)
+        let file = dir.appendingPathComponent("A.B.txt")
+        try files.createDirectory(at: bin, withIntermediateDirectories: false)
+        try files.createDirectory(at: folder, withIntermediateDirectories: false)
+        try Data([7]).write(to: file)
+        let zh = FinderCopyName(first: "_副本", numbered: "_副本^=0")
+        precondition(zh.name("A.B.txt", isFolder: false, index: 1) == "A.B_副本.txt")
+        precondition(zh.name("docs.v1", isFolder: true, index: 2) == "docs.v1_副本2")
+        let copy = FileTransfer(sources: [file, folder], folder: dir, moving: false)
+        let first = try copy.run { _ in }
+        let second = try copy.run { _ in }
+        for (index, items) in [first, second].enumerated() {
+            precondition(items.count == 2)
+            precondition(items[0].target.lastPathComponent == FinderCopyName.current.name("A.B.txt", isFolder: false, index: index + 1))
+            precondition(items[1].target.lastPathComponent == FinderCopyName.current.name("docs.v1", isFolder: true, index: index + 1))
+        }
+        var trashed: [URL] = []
+        func trash(_ item: URL) throws {
+            try files.moveItem(at: item, to: bin.appendingPathComponent(item.lastPathComponent))
+            trashed.append(item)
+        }
+        try PastedItem.restore(second, trash: trash)
+        precondition(trashed == second.reversed().map(\.target))
+        precondition(first.allSatisfy { files.fileExists(atPath: $0.target.path) })
+        precondition(files.fileExists(atPath: file.path) && files.fileExists(atPath: folder.path))
+        print("PASS  local duplicate names \(first[0].target.lastPathComponent), \(second[0].target.lastPathComponent); undo only the copied batch")
+        do {
+            try PastedItem.restore(first) { _ in throw CocoaError(.fileWriteNoPermission) }
+            fatalError("trash failure must not permanently delete a copy")
+        } catch CocoaError.fileWriteNoPermission {}
+        precondition(first.allSatisfy { files.fileExists(atPath: $0.target.path) })
+        try Data([1,2,3]).write(to: first[0].target)
+        do {
+            try PastedItem.restore(first) { _ in fatalError("edited copy must cancel the entire undo") }
+            fatalError("expected copy edit rejection")
+        } catch PastedItem.Failure.changed {}
+        let elsewhere = try FileTransfer(sources: [file], folder: folder, moving: false).run { _ in }
+        let replacement = elsewhere[0].target
+        try files.moveItem(at: replacement, to: folder.appendingPathComponent("saved"))
+        try Data([7]).write(to: replacement)
+        do {
+            try PastedItem.restore(elsewhere) { _ in fatalError("replacement trashed") }
+            fatalError("expected replacement rejection")
+        } catch PastedItem.Failure.changed {}
+        print("PASS  copy undo preserves originals, edited and replaced copies, and fails safely without Trash")
     }
 
     static func checkRemovals() throws {

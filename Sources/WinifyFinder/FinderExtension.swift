@@ -14,7 +14,7 @@ final class WinifyFinder: FIFinderSync {
         finder.directoryURLs = []
         center.addObserver(self, selector: #selector(update(_:)), name: FinderSettings.update,
                            object: nil, suspensionBehavior: .deliverImmediately)
-        center.addObserver(self, selector: #selector(undoMove(_:)), name: FinderSettings.undo,
+        center.addObserver(self, selector: #selector(undoPaste(_:)), name: FinderSettings.undo,
                            object: nil, suspensionBehavior: .deliverImmediately)
         center.postNotificationName(FinderSettings.request, object: nil, userInfo: nil, deliverImmediately: true)
     }
@@ -151,12 +151,12 @@ final class WinifyFinder: FIFinderSync {
         }
     }
 
-    @objc private func undoMove(_ note: Notification) {
+    @objc private func undoPaste(_ note: Notification) {
         guard settings.withLock({ $0.clipboard }),
               let value = note.object as? String, let token = UUID(uuidString: value) else { return }
         Task { @MainActor in
             do { try await clipboard.undo(token) }
-            catch { await FolderAccess.report(error, title: "无法撤销移动") }
+            catch { await FolderAccess.report(error, title: "无法撤销粘贴") }
         }
     }
 
