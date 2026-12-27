@@ -53,7 +53,7 @@ extension AutoQuitTests {
         let normal = DockMetrics.body(title: title, labels: sample)
         let longest = sample.map { ($0 as NSString).size(withAttributes: [.font: DockMetrics.font]).width }.max()!
         precondition(DockMetrics.font.pointSize == 14 && DockMetrics.line == 26)
-        precondition(normal.height == 84 && normal.width == ceil(longest) + 22 + 2 * (DockMetrics.padding + DockMetrics.inset))
+        precondition(normal.height == 84 && normal.width == ceil(longest) + 22 + DockMetrics.closeTarget + 2 * (DockMetrics.padding + DockMetrics.inset))
         precondition(DockMetrics.body(title: "访达", labels: ["SD", "Winify"]).width == 146)
         precondition(DockMetrics.body(title: title, labels: [String(repeating: "宽", count: 80)]).width == 360)
         print("PASS  Dock 14 pt caption, 26 pt rows and fixed icon column within width limits")
@@ -251,8 +251,8 @@ extension AutoQuitTests {
         // Use synthetic titles with a real app icon, without querying Finder windows.
         if let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first {
             let sample = DockWindows(app: finder, root: group.root, icon: tile, windows: [
-                .init(element: group.windows[0].element, title: "SD", minimized: false),
-                .init(element: group.windows[1].element, title: "Winify", minimized: true)
+                .init(element: group.windows[0].element, title: "SD", minimized: false, canClose: true),
+                .init(element: group.windows[1].element, title: "Winify", minimized: true, canClose: true)
             ], action: .choose, dockTitle: "访达")
             let preview = DockPicker(sample)
             preview.panel.alphaValue = 0
@@ -275,7 +275,7 @@ extension AutoQuitTests {
         print("PASS  moving into callout keeps it open, another icon closes it immediately")
         guard let index = group.windows.firstIndex(where: { $0.title == first.title }) else { fatalError() }
         let other = DockPicker(group)
-        var selected: Int?
+        var selected: DockSelection?
         let view = other.configure(icon: icon, screen: screen) { selected = $0 }
         other.panel.alphaValue = 0
         other.panel.orderFrontRegardless()
@@ -283,16 +283,19 @@ extension AutoQuitTests {
         let center = DockMetrics.inset + (CGFloat(index) + 0.5) * DockMetrics.line
         // The app icon is part of the row's click target.
         let row = CGPoint(x: DockMetrics.inset + DockMetrics.padding + 8, y: view.frame.height - center)
-        for type in [NSEvent.EventType.leftMouseUp, .leftMouseDown] {
-            let event = NSEvent.mouseEvent(with: type, location: row, modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: other.panel.windowNumber,
-                context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-            NSApp.postEvent(event, atStart: true)
+        func click(_ row: CGPoint, in panel: NSPanel) {
+            for type in [NSEvent.EventType.leftMouseUp, .leftMouseDown] {
+                let event = NSEvent.mouseEvent(with: type, location: row, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+                    context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+                NSApp.postEvent(event, atStart: true)
+            }
+            pump()
         }
-        pump()
+        click(row, in: other.panel)
         precondition(!other.panel.isVisible, "First click must select a window")
-        precondition(selected == index)
-        group.perform(index: index)
+        precondition(selected == .activate(index))
+        group.perform(selected!)
         pump()
         precondition(first.isKeyWindow && !second.isKeyWindow)
         print("PASS  native minimize, restore, choose and focus using only test windows")
@@ -316,5 +319,55 @@ extension AutoQuitTests {
         pump()
         precondition(!second.isMiniaturized && second.isKeyWindow && !first.isKeyWindow)
         print("PASS  switcher finds and restores the exact minimized window in a multi-window app")
+
+        func clickClose(_ snapshot: DockWindows, index: Int, beforeClick: () -> Void = {}) {
+            let picker = DockPicker(snapshot)
+            var selection: DockSelection?
+            let frame = picker.configure(icon: icon, screen: screen) { selection = $0 }.frame
+            picker.panel.alphaValue = 0
+            picker.panel.orderFrontRegardless()
+            pump()
+            beforeClick()
+            let x = frame.width - DockMetrics.inset - DockMetrics.closeInset - DockMetrics.closeTarget / 2
+            let y = frame.height - DockMetrics.inset - (CGFloat(index) + 0.5) * DockMetrics.line
+            click(CGPoint(x: x, y: y), in: picker.panel)
+            precondition(selection == .close(index) && !picker.panel.isVisible, "Red light must close, not activate")
+            snapshot.perform(selection!)
+            pump()
+        }
+        let third = newWindow(first.title)
+        defer { third.close() }
+        pump()
+        let duplicate = order.arrange(inspect(.choose))
+        precondition(duplicate.windows.count == 3 && duplicate.windows.last?.title == first.title)
+        final class CancelClose: NSObject, NSWindowDelegate {
+            var requests = 0
+            func windowShouldClose(_ sender: NSWindow) -> Bool {
+                requests += 1
+                return false
+            }
+        }
+        let cancel = CancelClose()
+        third.delegate = cancel
+        clickClose(duplicate, index: 2) {
+            first.makeKeyAndOrderFront(nil)
+            pump()
+        }
+        precondition(cancel.requests == 1 && third.isVisible && first.isVisible)
+        print("PASS  red light respects native cancellation after focus changes")
+        third.delegate = nil
+        clickClose(duplicate, index: 2)
+        precondition(first.isVisible && second.isVisible && !third.isVisible, "Must target the exact background window")
+        duplicate.perform(.close(2))
+        pump()
+        precondition(first.isVisible && second.isVisible)
+        print("PASS  red light closes only the targeted same-title background window and ignores stale clicks")
+        second.miniaturize(nil)
+        pump()
+        let reduced = order.arrange(inspect(.choose))
+        precondition(reduced.windows.count == 2 && reduced.windows[1].minimized)
+        clickClose(reduced, index: 1)
+        precondition(first.isVisible && !second.isVisible && !second.isMiniaturized)
+        print("PASS  red light closes the minimized test window")
     }
 }

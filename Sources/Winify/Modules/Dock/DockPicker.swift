@@ -9,6 +9,8 @@ enum DockMetrics {
     static let padding: CGFloat = 9
     static let separator: CGFloat = 1
     static let iconSpacing: CGFloat = 6
+    static let closeTarget: CGFloat = 24
+    static let closeInset = padding + (WindowAppIcon.Size.compact.rawValue - closeTarget) / 2
     static let radius: CGFloat = line / 2
     static let maxRows = 10
 
@@ -17,7 +19,7 @@ enum DockMetrics {
             (text as NSString).size(withAttributes: [.font: font]).width
         }
         let longest = labels.map { width($0) + WindowAppIcon.Size.compact.rawValue + iconSpacing }.max() ?? 0
-        let content = max(width(title), longest)
+        let content = max(width(title), longest + closeTarget)
         return CGSize(width: min(360, max(146, ceil(content) + 2 * (padding + inset))),
                       height: inset + line * CGFloat(min(labels.count, maxRows) + 1) + separator)
     }
@@ -36,7 +38,7 @@ final class DockPicker {
 
     let panel: NSPanel
     private let target: DockWindows
-    private var completion: ((Int?) -> Void)?
+    private var completion: ((DockSelection?) -> Void)?
     private var monitors: [Any] = []
     private var timer: Timer?
     private var leftAt: TimeInterval?
@@ -62,7 +64,7 @@ final class DockPicker {
         panel.isVisible && !target.app.isTerminated && DockClick.plain(flags) && target.icon.contains(point)
     }
 
-    func show(_ completion: @escaping (Int?) -> Void) {
+    func show(_ completion: @escaping (DockSelection?) -> Void) {
         let screens = NSScreen.screens
         guard let top = screens.first?.frame.maxY else { completion(nil); return }
         let icon = WindowLayout.convert(target.icon, primaryTop: top)
@@ -93,18 +95,17 @@ final class DockPicker {
     }
 
     @discardableResult
-    func configure(icon: CGRect, screen: CGRect, completion: @escaping (Int?) -> Void = { _ in }) -> DockPlacement {
+    func configure(icon: CGRect, screen: CGRect, completion: @escaping (DockSelection?) -> Void = { _ in }) -> DockPlacement {
         self.completion = completion
         let title = DockWindows.title(target.dockTitle, bundle: target.app.bundleURL, appName: target.app.localizedName)
         let labels = Self.labels(target.windows.map(\.title))
-        let minimized = target.windows.map(\.minimized)
         let size = DockMetrics.body(title: title, labels: labels)
         let placement = DockPlacement(icon: icon, screen: screen, body: size)
         let dark = panel.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let list = DockList(title: title, appIcon: WindowAppIcon.image(for: target.app),
-                            labels: labels, minimized: minimized,
-                            placement: placement, ink: Color(white: dark ? 0.96 : 0.12)) { [weak self] index in
-            self?.dismiss(index)
+                            labels: labels, windows: target.windows,
+                            placement: placement, ink: Color(white: dark ? 0.96 : 0.12)) { [weak self] selection in
+            self?.dismiss(selection)
         }
         panel.setFrame(placement.frame, display: false)
         let content = DockHostingView(rootView: list)
@@ -184,7 +185,7 @@ final class DockPicker {
         }
     }
 
-    func dismiss(_ selection: Int? = nil) {
+    func dismiss(_ selection: DockSelection? = nil) {
         timer?.invalidate()
         timer = nil
         monitors.forEach(NSEvent.removeMonitor)
@@ -292,10 +293,10 @@ private struct DockList: View {
     let title: String
     let appIcon: NSImage
     let labels: [String]
-    let minimized: [Bool]
+    let windows: [DockWindows.Window]
     let placement: DockPlacement
     let ink: Color
-    let select: (Int) -> Void
+    let select: (DockSelection) -> Void
     @Environment(\.displayScale) private var scale
     @ViewState private var hovered: Int?
 
@@ -356,24 +357,60 @@ private struct DockList: View {
     private var rows: some View {
         VStack(spacing: 0) {
             ForEach(labels.indices, id: \.self) { index in
-                Button { select(index) } label: {
-                    HStack(spacing: DockMetrics.iconSpacing) {
-                        WindowAppIcon(image: appIcon, size: .compact, minimized: minimized[index])
-                            .fixedSize()
-                        Text(verbatim: labels[index]).lineLimit(1).truncationMode(.middle)
+                HStack(spacing: 0) {
+                    Button { select(.activate(index)) } label: {
+                        HStack(spacing: DockMetrics.iconSpacing) {
+                            WindowAppIcon(image: appIcon, size: .compact, minimized: windows[index].minimized)
+                                .fixedSize()
+                            Text(verbatim: labels[index]).lineLimit(1).truncationMode(.middle)
+                        }
+                        .font(Font(DockMetrics.font))
+                        .padding(.leading, DockMetrics.padding)
+                        .padding(.trailing, DockMetrics.padding - DockMetrics.closeInset)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(height: DockMetrics.line)
+                        .foregroundStyle(hovered == index ? Color.white : ink)
+                        .contentShape(Rectangle())
                     }
-                    .font(Font(DockMetrics.font))
-                    .padding(.horizontal, DockMetrics.padding).frame(maxWidth: .infinity, alignment: .leading)
-                    .frame(height: DockMetrics.line)
-                    .foregroundStyle(hovered == index ? Color.white : ink)
-                    .background(hovered == index ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 10))
-                    .contentShape(Rectangle())
-                }.buttonStyle(.plain)
-                    .onHover { inside in
-                        if inside { hovered = index }
-                        else if hovered == index { hovered = nil }
+                    DockCloseLight(label: labels[index], enabled: windows[index].canClose) {
+                        select(.close(index))
                     }
+                    .padding(.trailing, DockMetrics.closeInset)
+                }
+                .buttonStyle(.plain)
+                .background(hovered == index ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 10))
+                .onHover { inside in
+                    if inside { hovered = index }
+                    else if hovered == index { hovered = nil }
+                }
             }
         }
+    }
+}
+
+private struct DockCloseLight: View {
+    let label: String
+    let enabled: Bool
+    let close: () -> Void
+    @ViewState private var hovered = false
+
+    var body: some View {
+        let red = Color(.sRGB, red: 1, green: 95.0 / 255, blue: 87.0 / 255)
+        let ink = Color(.sRGB, red: 0.38, green: 0.04, blue: 0.03)
+        Button(action: close) {
+            Circle().fill(enabled ? red : Color.gray.opacity(0.4))
+                .overlay(Circle().strokeBorder(ink.opacity(0.22), lineWidth: 0.5))
+                .frame(width: 14, height: 14)
+                .overlay {
+                    if enabled && hovered {
+                        Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(ink)
+                    }
+                }
+                .frame(width: DockMetrics.closeTarget, height: DockMetrics.line)
+                .contentShape(Rectangle())
+        }
+        .disabled(!enabled)
+        .accessibilityLabel("关闭窗口 \(label)")
+        .onHover { hovered = $0 }
     }
 }

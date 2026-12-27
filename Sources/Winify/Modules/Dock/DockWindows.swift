@@ -12,11 +12,17 @@ enum DockAction: Equatable {
     }
 }
 
+enum DockSelection: Equatable {
+    case activate(Int)
+    case close(Int)
+}
+
 struct DockWindows {
     struct Window {
         let element: AXUIElement
         let title: String
         let minimized: Bool
+        let canClose: Bool
     }
 
     let app: NSRunningApplication
@@ -116,7 +122,7 @@ struct DockWindows {
         var windows = [Window]()
         var fullScreen = false
         var keys = [kAXSubroleAttribute, kAXMinimizedAttribute, "AXFullScreen", kAXModalAttribute]
-        if elements.count > 1 { keys.append(kAXTitleAttribute) }
+        if elements.count > 1 { keys += [kAXTitleAttribute, kAXCloseButtonAttribute] }
         let isFinder = app.bundleIdentifier == "com.apple.finder"
         if isFinder { keys.append(kAXRoleAttribute) }
         for element in elements {
@@ -133,7 +139,8 @@ struct DockWindows {
             }
             fullScreen = fields[2] as? Bool == true
             let title = elements.count > 1 ? fields[4] as? String : nil
-            windows.append(Window(element: element, title: title ?? "", minimized: minimized))
+            let canClose = elements.count > 1 && CFGetTypeID(fields[5] as CFTypeRef) == AXUIElementGetTypeID()
+            windows.append(Window(element: element, title: title ?? "", minimized: minimized, canClose: canClose))
         }
         guard let first = windows.first, DispatchTime.now() < deadline else { return nil }
         var writable = DarwinBoolean(false)
@@ -161,6 +168,32 @@ struct DockWindows {
               CFEqual(window.element, original.element), app.isActive, !app.isHidden, uninterrupted()
         else { return }
         AXUIElementSetAttributeValue(window.element, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+    }
+
+    func perform(_ selection: DockSelection) {
+        switch selection {
+        case .activate(let index): perform(index: index)
+        case .close(let index): close(index: index)
+        }
+    }
+
+    // Revalidate the exact window. Never send a shortcut to whichever window
+    // happens to be frontmost, or retry a press after a messaging timeout.
+    private func close(index: Int) {
+        guard action == .choose, windows.indices.contains(index), windows[index].canClose,
+              !app.isTerminated else { return }
+        let window = windows[index].element
+        guard let current = Self.batch(root, [kAXWindowsAttribute])?.first as? [AXUIElement],
+              current.contains(where: { CFEqual($0, window) }),
+              let state = Self.batch(window, [kAXModalAttribute]), state[0] as? Bool != true,
+              let button = GreenButton.element(window, kAXCloseButtonAttribute, pid: app.processIdentifier)
+        else { return }
+        AXUIElementSetMessagingTimeout(button, 0.18)
+        guard let fields = Self.batch(button, [kAXEnabledAttribute, kAXWindowAttribute]),
+              fields[0] as? Bool != false else { return }
+        let owner = fields[1] as CFTypeRef
+        if CFGetTypeID(owner) == AXUIElementGetTypeID(), !CFEqual(owner, window) { return }
+        AXUIElementPerformAction(button, kAXPressAction as CFString)
     }
 
     func perform(index: Int) {

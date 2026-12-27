@@ -296,7 +296,7 @@ private final class DockTap {
                 guard let self, self.picker === list else { return }
                 self.picker = nil
                 guard let selected, self.active else { return }
-                self.worker.async { ordered.perform(index: selected) }
+                self.worker.async { ordered.perform(selected) }
             }
         }
     }
