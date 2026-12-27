@@ -95,7 +95,8 @@ final class DockPicker {
     }
 
     @discardableResult
-    func configure(icon: CGRect, screen: CGRect, completion: @escaping (DockSelection?) -> Void = { _ in }) -> DockPlacement {
+    func configure(icon: CGRect, screen: CGRect, hoveredRow: Int? = nil,
+                   completion: @escaping (DockSelection?) -> Void = { _ in }) -> DockPlacement {
         self.completion = completion
         let title = DockWindows.title(target.dockTitle, bundle: target.app.bundleURL, appName: target.app.localizedName)
         let labels = Self.labels(target.windows.map(\.title))
@@ -104,7 +105,8 @@ final class DockPicker {
         let dark = panel.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let list = DockList(title: title, appIcon: WindowAppIcon.image(for: target.app),
                             labels: labels, windows: target.windows,
-                            placement: placement, ink: Color(white: dark ? 0.96 : 0.12)) { [weak self] selection in
+                            placement: placement, ink: Color(white: dark ? 0.96 : 0.12),
+                            hovered: hoveredRow) { [weak self] selection in
             self?.dismiss(selection)
         }
         panel.setFrame(placement.frame, display: false)
@@ -296,9 +298,9 @@ private struct DockList: View {
     let windows: [DockWindows.Window]
     let placement: DockPlacement
     let ink: Color
+    @ViewState var hovered: Int? = nil
     let select: (DockSelection) -> Void
     @Environment(\.displayScale) private var scale
-    @ViewState private var hovered: Int?
 
     var body: some View {
         #if compiler(>=6.2)
@@ -372,12 +374,15 @@ private struct DockList: View {
                         .foregroundStyle(hovered == index ? Color.white : ink)
                         .contentShape(Rectangle())
                     }
-                    DockCloseLight(label: labels[index], enabled: windows[index].canClose) {
-                        select(.close(index))
-                    }
-                    .padding(.trailing, DockMetrics.closeInset)
+                    let showClose = hovered == index && windows[index].canClose
+                    DockCloseLight(label: labels[index]) { select(.close(index)) }
+                        .opacity(showClose ? 1 : 0)
+                        .allowsHitTesting(showClose)
+                        .accessibilityHidden(!showClose)
+                        .padding(.trailing, DockMetrics.closeInset)
                 }
                 .buttonStyle(.plain)
+                .contentShape(Rectangle())
                 .background(hovered == index ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 10))
                 .onHover { inside in
                     if inside { hovered = index }
@@ -390,27 +395,21 @@ private struct DockList: View {
 
 private struct DockCloseLight: View {
     let label: String
-    let enabled: Bool
     let close: () -> Void
-    @ViewState private var hovered = false
 
     var body: some View {
         let red = Color(.sRGB, red: 1, green: 95.0 / 255, blue: 87.0 / 255)
         let ink = Color(.sRGB, red: 0.38, green: 0.04, blue: 0.03)
         Button(action: close) {
-            Circle().fill(enabled ? red : Color.gray.opacity(0.4))
+            Circle().fill(red)
                 .overlay(Circle().strokeBorder(ink.opacity(0.22), lineWidth: 0.5))
                 .frame(width: 14, height: 14)
                 .overlay {
-                    if enabled && hovered {
-                        Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(ink)
-                    }
+                    Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(ink)
                 }
                 .frame(width: DockMetrics.closeTarget, height: DockMetrics.line)
                 .contentShape(Rectangle())
         }
-        .disabled(!enabled)
         .accessibilityLabel("关闭窗口 \(label)")
-        .onHover { hovered = $0 }
     }
 }

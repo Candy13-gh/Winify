@@ -263,6 +263,11 @@ extension AutoQuitTests {
                 preview.panel.orderFrontRegardless()
                 try! capture(preview.panel, name, appearance)
                 preview.dismiss()
+                let hovered = preview.configure(icon: icon, screen: screen, hoveredRow: 1)
+                precondition(hovered.frame == placement.frame)
+                preview.panel.orderFrontRegardless()
+                try! capture(preview.panel, name + "-hover", appearance)
+                preview.dismiss()
             }
         }
         picker.track(CGPoint(x: icon.midX, y: icon.midY), placement: layout)
@@ -292,6 +297,10 @@ extension AutoQuitTests {
             }
             pump()
         }
+        let lightX = view.frame.width - DockMetrics.inset - DockMetrics.closeInset - DockMetrics.closeTarget / 2
+        click(CGPoint(x: lightX, y: row.y), in: other.panel)
+        precondition(selected == nil && other.panel.isVisible, "A hidden close button must not intercept clicks")
+        print("PASS  hidden close controls do not respond and hover keeps the same panel geometry")
         click(row, in: other.panel)
         precondition(!other.panel.isVisible, "First click must select a window")
         precondition(selected == .activate(index))
@@ -323,7 +332,7 @@ extension AutoQuitTests {
         func clickClose(_ snapshot: DockWindows, index: Int, beforeClick: () -> Void = {}) {
             let picker = DockPicker(snapshot)
             var selection: DockSelection?
-            let frame = picker.configure(icon: icon, screen: screen) { selection = $0 }.frame
+            let frame = picker.configure(icon: icon, screen: screen, hoveredRow: index) { selection = $0 }.frame
             picker.panel.alphaValue = 0
             picker.panel.orderFrontRegardless()
             pump()
