@@ -19,7 +19,9 @@ struct WindowAppIcon: View {
 
     var body: some View {
         if size == .compact && minimized {
-            minimizedMark(diameter: size.rawValue)
+            // Match the visible 14 pt artwork inside a 16 pt Dock icon.
+            minimizedMark(diameter: 14)
+                .frame(width: size.rawValue, height: size.rawValue)
         } else {
             Image(nsImage: image)
                 .renderingMode(.original)
@@ -35,7 +37,13 @@ struct WindowAppIcon: View {
     private func minimizedMark(diameter: CGFloat) -> some View {
         Circle().fill(Self.badgeFill)
             .frame(width: diameter, height: diameter)
-            .overlay(Circle().strokeBorder(.white.opacity(0.8), lineWidth: 1))
+            .overlay {
+                if size == .compact {
+                    Circle().strokeBorder(Self.badgeInk.opacity(0.22), lineWidth: 0.5)
+                } else {
+                    Circle().strokeBorder(.white.opacity(0.8), lineWidth: 1)
+                }
+            }
             .overlay(Capsule().fill(Self.badgeInk).frame(width: diameter / 2, height: 2))
             .accessibilityLabel("已最小化")
     }
