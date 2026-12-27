@@ -14,7 +14,7 @@ struct GeneralView: View {
                     Image(nsImage: Brand.appIcon).resizable().interpolation(.high)
                         .frame(width: 44, height: 44).accessibilityHidden(true)
                     Text("Winify").font(.title2.bold())
-                    Text("v" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0"))
+                    Text("v" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.1"))
                         .foregroundStyle(.secondary)
                     Spacer()
                     Button("鸣谢") { credits = true }.capsuleShape()
