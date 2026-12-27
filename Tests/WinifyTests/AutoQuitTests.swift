@@ -494,6 +494,17 @@ enum AutoQuitTests {
         precondition(accepts("file://localhost/Users/Test/Folder%20A/"))
         precondition(!accepts(nil, fresh: false) && !accepts(destination, fresh: false))
         precondition(!accepts(child) && !accepts(desktop.absoluteString))
+        func desktopPaste(_ id: String, _ document: String?, fresh: Bool = true) -> Bool {
+            FinderMove.acceptsContext(identifier: id, document: document, folder: desktop,
+                                      selected: false, uninterrupted: fresh)
+        }
+        precondition(desktopPaste("FinderWindow", nil))
+        precondition(!desktopPaste("FinderWindow", nil, fresh: false))
+        precondition(!desktopPaste("FinderWindow", destination.absoluteString))
+        precondition(desktopPaste("Desktop", nil))
+        precondition(desktopPaste("FinderWindow", desktop.absoluteString))
+        precondition(!desktopPaste("Desktop", nil, fresh: false))
+        print("PASS  menu cut to desktop accepts missing AXDocument only during a fresh action")
         precondition(!accepts(nil, id: "InfoWindow") && !accepts(nil, id: nil))
         precondition(!accepts("file://remote/Users/Test/Folder%20A/") && !accepts("invalid"))
         print("PASS  same-directory menu paste with missing AXDocument, stale requests and conflicting paths")
@@ -517,6 +528,19 @@ enum AutoQuitTests {
         precondition(chord[1].getIntegerValueField(.keyboardEventKeycode) == kVK_ANSI_V)
         precondition(chord.prefix(3).allSatisfy { $0.flags.contains([.maskAlternate, .maskCommand]) })
         precondition(chord[3].flags == .maskCommand)
+        precondition(FinderMove.Command.copy.usesEditMenu && FinderMove.Command.paste.usesEditMenu)
+        precondition(!FinderMove.Command.move.usesEditMenu)
+        let menuMove = FinderMove.shortcut(.move, marker: 73, restoring: [])
+        precondition(menuMove.map(\.type) == [.flagsChanged, .flagsChanged, .keyDown, .keyUp,
+                                              .flagsChanged, .flagsChanged])
+        precondition(menuMove.map { Int($0.getIntegerValueField(.keyboardEventKeycode)) } ==
+            [kVK_Command, kVK_Option, kVK_ANSI_V, kVK_ANSI_V, kVK_Option, kVK_Command])
+        let both: CGEventFlags = [.maskCommand, .maskAlternate]
+        precondition(menuMove.map(\.flags) == [.maskCommand, both, both, both, .maskCommand, []])
+        precondition(menuMove.allSatisfy { $0.getIntegerValueField(.eventSourceUserData) == 73 })
+        let held = FinderMove.shortcut(.move, marker: 74, restoring: both)
+        precondition(held.map(\.type) == [.keyDown, .keyUp] && held.allSatisfy { $0.flags == both })
+        print("PASS  Finder move emits one balanced Option-Command-V from a menu and preserves held keys")
         precondition(FullDiskAccess.settingsURL.query == "Privacy_AllFiles")
         print("PASS  permission control targets Full Disk Access")
         let notice = FinderNotice.panel
@@ -553,8 +577,33 @@ enum AutoQuitTests {
         precondition(background().item(withTitle: "粘贴") == nil)
         precondition(selection(folder: true).item(withTitle: "粘贴") == nil)
         board.clearContents()
+        let before = board.changeCount
+        let cutRequest = FolderRequest(purpose: .finderCut, folders: [], pasteboardCount: before, selection: urls)
+        var cut = FinderKeys.Capture.menu(cutRequest, before: before)!
+        let keyboardCut = FinderKeys.Capture(before: before)
+        var wrong = FinderKeys.Capture(before: before, selection: [urls[0]])
+        let menuCopy = FinderKeys.Capture.menu(.init(purpose: .finderCopy, folders: [], selection: urls), before: before)!
+        precondition(cut.confirmedCount(on: board) == nil)
+        board.clearContents()
         precondition(board.writeObjects(urls as [NSURL]))
         let count = board.changeCount
+        for capture in [cut, keyboardCut, menuCopy] {
+            var current = capture
+            let confirmed = current.confirmedCount(on: board)
+            precondition(confirmed == count)
+            let command = FinderKeys.pasteCommand(count: count, cutCount: current.cutting ? confirmed : nil)
+            precondition(command == (capture.cutting ? .move : .paste))
+            if command == .move {
+                precondition(!command.usesEditMenu)
+                let events = FinderMove.shortcut(command, marker: 75, restoring: [])
+                let downs = events.filter { $0.type == .keyDown }
+                precondition(downs.count == 1 && downs[0].flags == [.maskCommand, .maskAlternate])
+                precondition(downs[0].getIntegerValueField(.keyboardEventKeycode) == kVK_ANSI_V)
+            }
+        }
+        precondition(cut.cutting && keyboardCut.cutting && !menuCopy.cutting)
+        precondition(wrong.confirmedCount(on: board) == nil)
+        print("PASS  menu cut and keyboard cut select native Move, menu copy selects Paste")
         let menu = background()
         precondition(menu.items.map(\.title) == ["新建文件", "粘贴", "刷新"])
         precondition(menu.items[1].tag == count)
@@ -573,6 +622,7 @@ enum AutoQuitTests {
         board.clearContents()
         precondition(board.writeObjects([urls[0] as NSURL]))
         precondition(!FinderClipboard.canPaste(board, count: count))
+        precondition(wrong.confirmedCount(on: board) == nil)
         print("PASS  file paste only, selected folders, stale menu and replaced selection rejected")
         let sample = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try Data([0]).write(to: sample, options: .withoutOverwriting)

@@ -20,12 +20,31 @@ final class FinderKeys {
         private(set) var candidate: Int?
         var pasteRequested = false
 
+        static func menu(_ request: FolderRequest, before count: Int) -> Self? {
+            guard request.purpose == .finderCopy || request.purpose == .finderCut,
+                  request.folders.isEmpty, let urls = request.selection,
+                  !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return nil }
+            return Self(before: count, cutting: request.purpose == .finderCut, selection: urls)
+        }
+
         // clearContents and the first file representation can arrive on
         // different turns of the run loop. Never adopt a later unrelated copy.
         mutating func observe(_ count: Int, files: Bool, empty: Bool = false) -> Bool {
             guard count != before, !empty else { return false }
             if candidate == nil { candidate = count }
             return count == candidate && files
+        }
+
+        // Finder can advertise file URLs before it supplies the entire
+        // selection. Keep polling the same revision, never a replacement.
+        mutating func confirmedCount(on board: NSPasteboard) -> Int? {
+            let count = board.changeCount
+            guard count != before else { return nil }
+            let types = board.types ?? []
+            guard observe(count, files: FinderClipboard.containsFiles(types), empty: types.isEmpty),
+                  selection.map({ FinderKeys.matchesSelection($0, on: board) }) ?? true,
+                  board.changeCount == count else { return nil }
+            return count
         }
     }
 
@@ -152,6 +171,7 @@ final class FinderKeys {
         let folder: URL
         let selected: Bool
         let menuUptime: TimeInterval
+        var isDesktopBackground: Bool { !selected && FinderMove.isDesktop(folder) }
 
         init?(_ request: FolderRequest) {
             guard request.purpose == .finderPaste, request.folders.count == 1, let time = request.menuUptime,
@@ -170,9 +190,8 @@ final class FinderKeys {
               let count = request.pasteboardCount, count == NSPasteboard.general.changeCount else { return false }
         switch request.purpose {
         case .finderCopy, .finderCut:
-            guard request.folders.isEmpty, let urls = request.selection,
-                  !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return false }
-            beginCopy(Capture(before: count, cutting: request.purpose == .finderCut, selection: urls))
+            guard let capture = Capture.menu(request, before: count) else { return false }
+            beginCopy(capture)
         case .finderPaste:
             guard pending == nil, let target = Target(request),
                   FinderClipboard.canPaste(.general, count: count) else { return false }
@@ -199,7 +218,12 @@ final class FinderKeys {
     }
 
     private func request(_ action: FinderMove.Command, count: Int, target: Target?, token: Int, attempt: Int = 0) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + (attempt == 0 ? 0 : 0.03)) { [weak self] in
+        // Move is an alternate Edit menu item. After a contextual click,
+        // let menu tracking finish and send Finder the actual Option-Command-V.
+        let desktopMove = action == .move && target?.isDesktopBackground == true
+        let menuMove = action == .move && target != nil
+        let delay = attempt == 0 ? (menuMove ? 0.08 : 0) : 0.03
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self, self.ticket == token, let root = self.root, let app = self.app else { return }
             @MainActor func stopRequest(_ reason: String) {
                 self.pasting = false
@@ -223,7 +247,7 @@ final class FinderKeys {
                 return FinderMove.acceptsMenuPaste(in: view, folder: target.folder, selected: target.selected,
                                                    since: target.menuUptime)
             }
-            let item = FinderMove.command(action, in: root)
+            let item = action.usesEditMenu ? FinderMove.command(action, in: root) : nil
             guard self.ticket == token else { return }
             guard let view = self.focusedFileView(pasting: isKeyboardPaste) else { return waitForFocus(lostFocus) }
             guard matchesTarget(view) else { return waitForFocus(moved) }
@@ -248,7 +272,11 @@ final class FinderKeys {
             if action == .copy {
                 self.waitForCopy(token, attempts: 40)
             } else {
-                self.log.notice("Native Finder paste requested")
+                if action == .move {
+                    self.log.notice("Finder move requested, desktop: \(desktopMove, privacy: .public)")
+                } else {
+                    self.log.notice("Finder paste requested")
+                }
                 self.cutCount = nil
                 self.pasting = false
             }
@@ -265,23 +293,13 @@ final class FinderKeys {
     // Only the first file change after native Copy can become a cut. Never
     // write a marker to Finder's pasteboard or read promised data in the tap.
     private func captureCopy() {
-        guard pending != nil else { return }
-        let board = NSPasteboard.general
-        guard app?.isActive == true else { pending = nil; return }
-        let count = board.changeCount
-        guard count != pending?.before else { return }
-        let types = board.types ?? []
-        guard pending?.observe(count, files: FinderClipboard.containsFiles(types), empty: types.isEmpty) == true,
-              let capture = pending else { return }
+        guard pending?.selection != nil || app?.isActive == true else { pending = nil; return }
+        guard let count = pending?.confirmedCount(on: .general), let capture = pending else { return }
         pending = nil
-        if let selection = capture.selection, !Self.matchesSelection(selection, on: board) {
-            DispatchQueue.main.async {
-                FinderNotice.show("选中项已变化", "请在访达中重新选择要复制或剪切的文件。")
-            }
-            return
-        }
-        guard count == board.changeCount else { return }
         cutCount = capture.cutting ? count : nil
+        if capture.cutting {
+            log.notice("Finder cut captured, menu: \(capture.selection != nil, privacy: .public)")
+        }
         if capture.pasteRequested { beginPaste(count: count, target: nil) }
     }
 
@@ -293,8 +311,10 @@ final class FinderKeys {
             if attempts > 1 {
                 self.waitForCopy(token, attempts: attempts - 1)
             } else {
+                let cutting = self.pending?.cutting == true
                 self.pending = nil
-                FinderNotice.show("无法复制", "访达未将选中的文件放入剪贴板。")
+                self.log.notice("Finder copy not confirmed, cut: \(cutting, privacy: .public)")
+                FinderNotice.show(cutting ? "无法剪切" : "无法复制", "未能确认访达拷贝的项目，请重新选择文件。")
             }
         }
     }
