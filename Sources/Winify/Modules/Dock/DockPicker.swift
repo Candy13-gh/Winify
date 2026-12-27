@@ -165,6 +165,11 @@ final class DockPicker {
     @available(macOS 26, *)
     private static func glass(around content: NSView, placement: DockPlacement) -> NSView {
         let bounds = CGRect(origin: .zero, size: placement.frame.size)
+        // Match the material across all three pieces without fading the content.
+        let workspace = NSWorkspace.shared
+        let strongerContrast = workspace.accessibilityDisplayShouldReduceTransparency ||
+            workspace.accessibilityDisplayShouldIncreaseContrast
+        let style: NSGlassEffectView.Style = strongerContrast ? .regular : .clear
         let container = NSGlassEffectContainerView(frame: bounds)
         container.spacing = 4
         let group = NSView(frame: bounds)
@@ -194,12 +199,14 @@ final class DockPicker {
             let center = CGPoint(x: point.x + direction.dx * offset, y: point.y + direction.dy * offset)
             let part = NSGlassEffectView(frame: CGRect(x: center.x - radius, y: center.y - radius,
                                                        width: 2 * radius, height: 2 * radius))
+            part.style = style
             part.cornerRadius = radius
             group.addSubview(part)
         }
         addTip(radius: 10, offset: -6)
         addTip(radius: 3.5, offset: depth - 3.5)
         let glass = NSGlassEffectView(frame: body)
+        glass.style = style
         glass.cornerRadius = DockMetrics.radius
         content.frame = glass.bounds
         content.autoresizingMask = [.width, .height]

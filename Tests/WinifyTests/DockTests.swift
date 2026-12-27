@@ -232,11 +232,18 @@ extension AutoQuitTests {
             guard let container = panel.contentView as? NSGlassEffectContainerView,
                   let group = container.contentView else { fatalError("Missing glass container") }
             let surfaces = group.subviews.compactMap { $0 as? NSGlassEffectView }
-            precondition(surfaces.count == 3 && surfaces.allSatisfy { $0.style == .regular })
+            let workspace = NSWorkspace.shared
+            let strongerContrast = workspace.accessibilityDisplayShouldReduceTransparency ||
+                workspace.accessibilityDisplayShouldIncreaseContrast
+            let expected: NSGlassEffectView.Style = strongerContrast ? .regular : .clear
+            precondition(surfaces.count == 3 && surfaces.allSatisfy {
+                $0.style == expected && $0.tintColor == nil && $0.alphaValue == 1
+            })
+            precondition(!panel.isOpaque && panel.backgroundColor.alphaComponent == 0)
             guard let glass = surfaces.first(where: { $0.contentView != nil }) else { fatalError("Missing glass body") }
             precondition(glass.frame.height == layout.frame.height - DockPlacement.tip)
             precondition(glass.contentView?.frame.size == glass.frame.size)
-            print("PASS  Dock label, full-size native glass body and pointer, no panel animation")
+            print("PASS  Dock body and pointer use matching untinted \(strongerContrast ? "regular" : "clear") glass at full opacity")
         }
         #endif
         try! capture(panel, "dock-callout", .aqua)
