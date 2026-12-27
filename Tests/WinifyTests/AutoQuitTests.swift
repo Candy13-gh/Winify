@@ -627,6 +627,21 @@ enum AutoQuitTests {
         let desktopTarget = FinderKeys.Target(.init(purpose: .finderPaste, folders: [desktop],
                                                     pasteboardCount: count, menuUptime: 1))!
         precondition(desktopTarget.isDesktopBackground)
+        precondition(FinderMove.blankDesktopPath(["AXGroup", "AXScrollArea", "AXApplication"]))
+        precondition(FinderMove.blankDesktopPath(["AXScrollArea", "AXApplication"]))
+        for path in [["AXImage", "AXGroup", "AXScrollArea"], ["AXGroup", "AXScrollArea", "AXWindow"],
+                     ["AXButton", "AXScrollArea", "AXApplication"], ["AXGroup", "AXApplication"], []] {
+            precondition(!FinderMove.blankDesktopPath(path))
+        }
+        let anchor = CGPoint(x: -400, y: 320)
+        let request = FolderRequest(purpose: .finderPaste, folders: [desktop], pasteboardCount: count,
+                                    menuUptime: 1, desktopPoint: anchor)
+        let decoded = try PropertyListDecoder().decode(FolderRequest.self, from: PropertyListEncoder().encode(request))
+        precondition(FinderKeys.Target(decoded)?.desktopPoint == anchor)
+        var folderIcon = decoded
+        folderIcon.selection = [desktop]
+        precondition(FinderKeys.Target(folderIcon)?.desktopPoint == nil)
+        print("PASS  Finder desktop anchor survives IPC, excludes icons, window contents and controls")
         var desktopCut = cut
         precondition(desktopCut.confirmedCount(on: board) == count)
         precondition(FinderKeys.route(kVK_ANSI_V, flags: .maskCommand, files: true, cut: true) == .move)

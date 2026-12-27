@@ -172,7 +172,8 @@ final class FinderKeys {
     struct Target {
         let folder: URL
         let selected: Bool
-        let menuUptime: TimeInterval
+        var menuUptime: TimeInterval
+        var desktopPoint: CGPoint?
         var isDesktopBackground: Bool { !selected && FinderMove.isDesktop(folder) }
 
         init?(_ request: FolderRequest) {
@@ -182,6 +183,7 @@ final class FinderKeys {
             self.folder = folder
             menuUptime = time
             selected = request.selection != nil
+            desktopPoint = selected ? nil : request.desktopPoint
         }
     }
 
@@ -236,7 +238,7 @@ final class FinderKeys {
                 FinderNotice.show(action == .copy ? "无法复制" : "无法粘贴", reason)
             }
             @MainActor func waitForFocus(_ reason: String) {
-                guard attempt < 5 else { return stopRequest(reason) }
+                guard attempt < (menuMove && target?.isDesktopBackground == true ? 12 : 5) else { return stopRequest(reason) }
                 self.request(action, count: count, target: target, token: token,
                              keyboardView: keyboardView, attempt: attempt + 1)
             }
@@ -258,9 +260,15 @@ final class FinderKeys {
             guard matchesTarget(view) else {
                 // The source window can stay focused after a contextual cut.
                 // Recheck focus on the next turn, never replay a sent move.
-                if attempt == 1, menuMove, let target, target.isDesktopBackground,
-                   !view.desktop, app.isActive {
-                    FinderMove.focusDesktop(in: root, since: target.menuUptime)
+                if attempt == 1, menuMove, var target, target.isDesktopBackground, !view.desktop,
+                   let point = target.desktopPoint, NSPasteboard.general.changeCount == count,
+                   FinderMove.focusDesktop(at: point, finder: app, since: target.menuUptime, marker: self.marker) {
+                    // The focus click itself is a leftMouseDown. Re-arm the
+                    // interruption check, consume the point and recheck focus.
+                    target.desktopPoint = nil
+                    target.menuUptime = ProcessInfo.processInfo.systemUptime
+                    self.log.notice("Requested Finder desktop focus")
+                    return self.request(action, count: count, target: target, token: token, attempt: attempt + 1)
                 }
                 return waitForFocus(moved)
             }

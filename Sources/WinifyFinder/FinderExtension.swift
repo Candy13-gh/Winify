@@ -6,6 +6,7 @@ import os
 final class WinifyFinder: FIFinderSync {
     private let finder = FIFinderSyncController.default()
     private let settings = OSAllocatedUnfairLock(initialState: FinderSettings())
+    private let desktopPoint = OSAllocatedUnfairLock<CGPoint?>(initialState: nil)
     private let center = DistributedNotificationCenter.default()
 
     override init() {
@@ -29,9 +30,15 @@ final class WinifyFinder: FIFinderSync {
 
     override func menu(for kind: FIMenuKind) -> NSMenu? {
         let value = settings.withLock { $0 }
+        desktopPoint.withLock { $0 = nil }
         guard value.active else { return nil }
         if kind == .contextualMenuForContainer {
-            guard finder.targetedURL()?.isFileURL == true else { return nil }
+            guard let folder = finder.targetedURL(), folder.isFileURL else { return nil }
+            if value.clipboard && folder.lastPathComponent == "Desktop" {
+                // Save the invocation point, not the position over the menu item.
+                let point = CGEvent(source: nil)?.location
+                desktopPoint.withLock { $0 = point }
+            }
             return Self.menu(value, background: true, target: self)
         }
         if kind == .contextualMenuForItems, value.clipboard,
@@ -147,9 +154,13 @@ final class WinifyFinder: FIFinderSync {
     private func paste(_ folder: URL, selected: Bool, count: Int) {
         let value = settings.withLock { $0 }
         guard value.clipboard, let session = value.operationSession else { return }
+        let point = desktopPoint.withLock { point in
+            defer { point = nil }
+            return selected ? nil : point
+        }
         let request = FolderRequest(purpose: .finderPaste, folders: [folder], pasteboardCount: count,
                                     selection: selected ? [folder] : nil, sessionName: session,
-                                    menuUptime: ProcessInfo.processInfo.systemUptime)
+                                    menuUptime: ProcessInfo.processInfo.systemUptime, desktopPoint: point)
         Task {
             do { try await FolderAccess.requestCommand(request) }
             catch { await FolderAccess.report(error, title: "无法粘贴") }

@@ -116,15 +116,46 @@ enum FinderMove {
         }
     }
 
-    // Use only a desktop explicitly reported by Finder. Never simulate a
-    // wallpaper click, and leave the last active folder alone.
-    static func focusDesktop(in finder: AXUIElement, since time: TimeInterval) {
-        guard uninterrupted(since: time),
-              let windows = attribute(finder, kAXWindowsAttribute) as? [AXUIElement],
-              let desktop = windows.first(where: {
-                  desktopRole(attribute($0, kAXRoleAttribute) as? String, identifier: nil, topLevel: true)
-              }), uninterrupted(since: time) else { return }
-        AXUIElementSetAttributeValue(desktop, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+    static func blankDesktopPath(_ roles: [String]) -> Bool {
+        roles == [kAXGroupRole, kAXScrollAreaRole, kAXApplicationRole] ||
+        roles == [kAXScrollAreaRole, kAXApplicationRole]
+    }
+
+    // Finder exposes a read-only desktop AXFocused attribute. A secondary
+    // click can leave the source window active. Re-hit-test the invocation
+    // point globally so an overlay, icon or other app cancels the action.
+    static func focusDesktop(at point: CGPoint, finder: NSRunningApplication, since time: TimeInterval,
+                             marker: Int64) -> Bool {
+        guard point.x.isFinite, point.y.isFinite, uninterrupted(since: time),
+              let down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown,
+                                 mouseCursorPosition: point, mouseButton: .left),
+              let up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp,
+                               mouseCursorPosition: point, mouseButton: .left) else { return false }
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x),
+                                               Float(point.y), &hit) == .success, var node = hit else { return false }
+        var roles: [String] = []
+        for _ in 0..<3 {
+            var pid: pid_t = 0
+            guard AXUIElementGetPid(node, &pid) == .success, pid == finder.processIdentifier,
+                  let role = attribute(node, kAXRoleAttribute) as? String else { return false }
+            roles.append(role)
+            if role == kAXApplicationRole { break }
+            guard attribute(node, kAXURLAttribute) == nil,
+                  let parent = attribute(node, kAXParentAttribute),
+                  CFGetTypeID(parent) == AXUIElementGetTypeID() else { return false }
+            node = parent as! AXUIElement
+        }
+        guard blankDesktopPath(roles), finder.isActive, uninterrupted(since: time),
+              !CGEventSource.buttonState(.combinedSessionState, button: .left),
+              !CGEventSource.buttonState(.combinedSessionState, button: .right) else { return false }
+        for event in [down, up] {
+            event.flags = []
+            event.setIntegerValueField(.eventSourceUserData, value: marker)
+            event.setIntegerValueField(.mouseEventClickState, value: 1)
+            event.post(tap: .cghidEventTap)
+        }
+        return true
     }
 
     // Finder determines the paste target from its own selection. In column
