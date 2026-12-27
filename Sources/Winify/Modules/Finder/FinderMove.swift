@@ -34,24 +34,51 @@ enum FinderMove {
         return nil
     }
 
-    static func destination(identifier: String?, document: String?) -> URL? {
+    private static func local(_ url: URL) -> Bool {
+        url.isFileURL && (url.host?.isEmpty != false || url.host?.lowercased() == "localhost")
+    }
+
+    static func destination(identifier: String?, document: Any?) -> URL? {
         if identifier == "Desktop" {
             return FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
         }
-        guard identifier == "FinderWindow", let document, let url = URL(string: document),
-              url.isFileURL, url.host?.isEmpty != false, url.standardizedFileURL.path != "/" else { return nil }
+        guard identifier == "FinderWindow" || identifier?.isEmpty != false else { return nil }
+        let url: URL?
+        if let path = document as? String {
+            url = path.hasPrefix("/") ? URL(fileURLWithPath: path, isDirectory: true) : URL(string: path)
+        } else {
+            url = document as? URL
+        }
+        guard let url, local(url), url.standardizedFileURL.path != "/" else { return nil }
         return url
     }
 
-    static func pasteDestination(in window: AXUIElement) -> URL? {
-        destination(identifier: attribute(window, kAXIdentifierAttribute) as? String,
-                    document: attribute(window, kAXDocumentAttribute) as? String)
+    static func matchesDestination(_ current: URL?, folder: URL) -> Bool {
+        guard let current, local(current), local(folder) else { return false }
+        return current.standardizedFileURL.path == folder.standardizedFileURL.path
     }
 
-    static func matchesDestination(_ current: URL?, folder: URL) -> Bool {
-        guard let current, current.isFileURL, current.host?.isEmpty != false,
-              folder.isFileURL, folder.host?.isEmpty != false else { return false }
-        return current.standardizedFileURL.path == folder.standardizedFileURL.path
+    // A missing AXDocument is not a conflicting directory. Only accept the
+    // signed Finder Sync target during the original, uninterrupted menu action.
+    static func acceptsContext(identifier: String?, document: Any?, folder: URL, selected: Bool,
+                               uninterrupted: Bool) -> Bool {
+        guard uninterrupted, local(folder), folder.standardizedFileURL.path != "/" else { return false }
+        if let current = destination(identifier: identifier, document: document) {
+            return matchesContext(current, folder: folder, selected: selected)
+        }
+        return identifier == "FinderWindow" && (document == nil || (document as? String) == "")
+    }
+
+    static func acceptsMenuPaste(in view: AXUIElement, folder: URL, selected: Bool, since time: TimeInterval) -> Bool {
+        let identifier = attribute(view, kAXIdentifierAttribute) as? String
+        let document = attribute(view, kAXDocumentAttribute)
+        let elapsed = ProcessInfo.processInfo.systemUptime - time
+        let uninterrupted = elapsed >= 0 && elapsed < 1.2 &&
+            [CGEventType.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown].allSatisfy {
+                CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) >= elapsed
+            }
+        return acceptsContext(identifier: identifier, document: document, folder: folder,
+                              selected: selected, uninterrupted: uninterrupted)
     }
 
     // Finder determines the paste target from its own selection. In column

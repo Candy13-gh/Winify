@@ -148,7 +148,8 @@ final class WinifyFinder: FIFinderSync {
         let value = settings.withLock { $0 }
         guard value.clipboard, let session = value.operationSession else { return }
         let request = FolderRequest(purpose: .finderPaste, folders: [folder], pasteboardCount: count,
-                                    selection: selected ? [folder] : nil, sessionName: session)
+                                    selection: selected ? [folder] : nil, sessionName: session,
+                                    menuUptime: ProcessInfo.processInfo.systemUptime)
         Task {
             do { try await FolderAccess.requestCommand(request) }
             catch { await FolderAccess.report(error, title: "无法粘贴") }

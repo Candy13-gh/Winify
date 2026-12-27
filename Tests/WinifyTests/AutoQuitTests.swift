@@ -481,10 +481,22 @@ enum AutoQuitTests {
         precondition(FinderMove.matchesContext(child, folder: child, selected: true))
         precondition(!FinderMove.matchesContext(destination, folder: child, selected: false))
         precondition(!FinderMove.matchesContext(desktop, folder: child, selected: true))
-        let selected = FolderRequest(purpose: .finderPaste, folders: [child], selection: [child])
+        let selected = FolderRequest(purpose: .finderPaste, folders: [child], selection: [child], menuUptime: 1)
         precondition(FinderKeys.Target(selected)?.selected == true)
-        precondition(FinderKeys.Target(.init(purpose: .finderPaste, folders: [child]))?.selected == false)
-        precondition(FinderKeys.Target(.init(purpose: .finderPaste, folders: [child], selection: [desktop])) == nil)
+        precondition(FinderKeys.Target(.init(purpose: .finderPaste, folders: [child], menuUptime: 1))?.selected == false)
+        precondition(FinderKeys.Target(.init(purpose: .finderPaste, folders: [child], selection: [desktop], menuUptime: 1)) == nil)
+        precondition(FinderKeys.Target(.init(purpose: .finderPaste, folders: [child])) == nil)
+        func accepts(_ doc: Any?, id: String? = "FinderWindow", fresh: Bool = true) -> Bool {
+            FinderMove.acceptsContext(identifier: id, document: doc, folder: destination,
+                                      selected: false, uninterrupted: fresh)
+        }
+        precondition(accepts(nil) && accepts("") && accepts(destination as NSURL) && accepts(destination.path))
+        precondition(accepts("file://localhost/Users/Test/Folder%20A/"))
+        precondition(!accepts(nil, fresh: false) && !accepts(destination, fresh: false))
+        precondition(!accepts(child) && !accepts(desktop.absoluteString))
+        precondition(!accepts(nil, id: "InfoWindow") && !accepts(nil, id: nil))
+        precondition(!accepts("file://remote/Users/Test/Folder%20A/") && !accepts("invalid"))
+        print("PASS  same-directory menu paste with missing AXDocument, stale requests and conflicting paths")
         print("PASS  Finder shortcuts, delayed copy, selected folder context and native undo/redo")
     }
 

@@ -1,10 +1,12 @@
 import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
+import os
 
 // A PID-specific tap never receives keystrokes destined for other apps.
 final class FinderKeys {
     enum Route: Equatable { case pass, copy, cut, move }
+    private let log = Logger(subsystem: "io.github.candy13-gh.Winify", category: "FinderKeys")
     private var port: CFMachPort?
     private var source: CFRunLoopSource?
     private var app: NSRunningApplication?
@@ -149,12 +151,14 @@ final class FinderKeys {
     struct Target {
         let folder: URL
         let selected: Bool
+        let menuUptime: TimeInterval
 
         init?(_ request: FolderRequest) {
-            guard request.purpose == .finderPaste, request.folders.count == 1,
+            guard request.purpose == .finderPaste, request.folders.count == 1, let time = request.menuUptime,
                   let folder = request.folders.first, folder.isFileURL,
                   request.selection == nil || request.selection == [folder] else { return nil }
             self.folder = folder
+            menuUptime = time
             selected = request.selection != nil
         }
     }
@@ -197,30 +201,34 @@ final class FinderKeys {
     private func request(_ action: FinderMove.Command, count: Int, target: Target?, token: Int, attempt: Int = 0) {
         DispatchQueue.main.asyncAfter(deadline: .now() + (attempt == 0 ? 0 : 0.03)) { [weak self] in
             guard let self, self.ticket == token, let root = self.root, let app = self.app else { return }
-            @MainActor func stopRequest() {
+            @MainActor func stopRequest(_ reason: String) {
                 self.pasting = false
                 self.pending = nil
-                FinderNotice.show(action == .copy ? "无法复制" : "无法粘贴", "请检查访达中的选中项和目标位置，再试一次。")
+                self.log.notice("Finder command stopped: \(reason, privacy: .public)")
+                FinderNotice.show(action == .copy ? "无法复制" : "无法粘贴", reason)
             }
-            guard app.isActive, !app.isTerminated, NSPasteboard.general.changeCount == count else {
-                return stopRequest()
+            @MainActor func waitForFocus(_ reason: String) {
+                guard attempt < 5 else { return stopRequest(reason) }
+                self.request(action, count: count, target: target, token: token, attempt: attempt + 1)
             }
-            let item = FinderMove.command(action, in: root)
-            guard self.ticket == token else { return }
+            let changed = "剪贴板内容已变化，请重新打开右键菜单。"
+            let inactive = "访达不在前台，请先点一下目标窗口。"
+            let lostFocus = "访达焦点不在文件区域，请点击文件或空白处后重试。"
+            let moved = "无法确认原来的粘贴位置，请在目标位置重新粘贴。"
+            guard NSPasteboard.general.changeCount == count else { return stopRequest(changed) }
+            guard app.isActive, !app.isTerminated else { return waitForFocus(inactive) }
             let isKeyboardPaste = action != .copy && target == nil
             func matchesTarget(_ view: AXUIElement) -> Bool {
                 guard let target else { return true }
-                return FinderMove.matchesContext(FinderMove.pasteDestination(in: view),
-                                                 folder: target.folder, selected: target.selected)
+                return FinderMove.acceptsMenuPaste(in: view, folder: target.folder, selected: target.selected,
+                                                   since: target.menuUptime)
             }
-            guard let view = self.focusedFileView(pasting: isKeyboardPaste) else {
-                // The menu may still hold focus for a few run-loop turns.
-                guard attempt < 5 else { return stopRequest() }
-                return self.request(action, count: count, target: target, token: token, attempt: attempt + 1)
-            }
-            guard matchesTarget(view), app.isActive, NSPasteboard.general.changeCount == count else {
-                return stopRequest()
-            }
+            let item = FinderMove.command(action, in: root)
+            guard self.ticket == token else { return }
+            guard let view = self.focusedFileView(pasting: isKeyboardPaste) else { return waitForFocus(lostFocus) }
+            guard matchesTarget(view) else { return waitForFocus(moved) }
+            guard app.isActive else { return stopRequest(inactive) }
+            guard NSPasteboard.general.changeCount == count else { return stopRequest(changed) }
             let result = item.map { AXUIElementPerformAction($0, kAXPressAction as CFString) }
             // A timeout can indicate a conflict dialog. Never repeat a command
             // that Finder may have received. Both paths use Finder's undo stack.
@@ -228,17 +236,19 @@ final class FinderKeys {
                 // If the AX action was rejected, recheck the view before sending keys.
                 if item != nil {
                     guard let current = self.focusedFileView(pasting: isKeyboardPaste),
-                          CFEqual(view, current), matchesTarget(current) else { return stopRequest() }
+                          CFEqual(view, current), matchesTarget(current) else { return stopRequest(moved) }
                 }
-                guard app.isActive, NSPasteboard.general.changeCount == count else { return stopRequest() }
+                guard app.isActive else { return stopRequest(inactive) }
+                guard NSPasteboard.general.changeCount == count else { return stopRequest(changed) }
                 let flags = CGEventSource.flagsState(.combinedSessionState)
                 let events = FinderMove.shortcut(action, marker: self.marker, restoring: flags)
-                guard !events.isEmpty else { return stopRequest() }
+                guard !events.isEmpty else { return stopRequest("无法发送访达快捷键。") }
                 for event in events { event.postToPid(app.processIdentifier) }
             }
             if action == .copy {
                 self.waitForCopy(token, attempts: 40)
             } else {
+                self.log.notice("Native Finder paste requested")
                 self.cutCount = nil
                 self.pasting = false
             }
@@ -315,6 +325,15 @@ final class FinderKeys {
             }
             if role == kAXWindowRole || role == kAXApplicationRole {
                 guard Self.handles(roles, window: role == kAXWindowRole ? id : nil) else { return nil }
+                // Some file views lead straight to the application in AX.
+                // Resolve its focused window instead of treating the app as a folder.
+                if role == kAXApplicationRole {
+                    var window: CFTypeRef?
+                    if AXUIElementCopyAttributeValue(root, kAXFocusedWindowAttribute as CFString, &window) == .success,
+                       let window, CFGetTypeID(window) == AXUIElementGetTypeID() {
+                        return (window as! AXUIElement)
+                    }
+                }
                 return (node as! AXUIElement)
             }
             value = fields[2] as CFTypeRef

@@ -143,6 +143,7 @@ struct FolderRequest: Codable {
     var pasteboardCount: Int? = nil
     var selection: [URL]? = nil
     var sessionName: String? = nil
+    var menuUptime: TimeInterval? = nil
     var failure: OperationFailure? = nil
     struct OperationFailure: Codable {
         let title: String
