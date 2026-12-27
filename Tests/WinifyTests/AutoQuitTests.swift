@@ -712,6 +712,7 @@ enum AutoQuitTests {
         for invalid in [[], [FullDiskAccess.root], [a, a], [b, child]] {
             precondition((try? FileRemoval(invalid, permanent: true)) == nil)
         }
+        precondition(FinderSound.moveToTrash.url.path.hasSuffix("/dock/drag to trash.aif"))
         var sounds: [FinderSound] = []
         func record(_ sound: FinderSound) { sounds.append(sound) }
         let cancel = try FileRemoval([a, b], permanent: true)
