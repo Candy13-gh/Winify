@@ -263,11 +263,13 @@ extension AutoQuitTests {
                 preview.panel.orderFrontRegardless()
                 try! capture(preview.panel, name, appearance)
                 preview.dismiss()
-                let hovered = preview.configure(icon: icon, screen: screen, hoveredRow: 1)
-                precondition(hovered.frame == placement.frame)
-                preview.panel.orderFrontRegardless()
-                try! capture(preview.panel, name + "-hover", appearance)
-                preview.dismiss()
+                for (hover, suffix) in [(DockHover.row(1), "-hover"), (.close(1), "-close")] {
+                    let hovered = preview.configure(icon: icon, screen: screen, hover: hover)
+                    precondition(hovered.frame == placement.frame)
+                    preview.panel.orderFrontRegardless()
+                    try! capture(preview.panel, name + suffix, appearance)
+                    preview.dismiss()
+                }
             }
         }
         picker.track(CGPoint(x: icon.midX, y: icon.midY))
@@ -330,7 +332,7 @@ extension AutoQuitTests {
         print("PASS  switcher finds and restores the exact minimized window in a multi-window app")
 
         func clickClose(_ picker: DockPicker, index: Int, beforeClick: () -> Void = {}) {
-            let frame = picker.configure(icon: icon, screen: screen, hoveredRow: index) { selection in
+            let frame = picker.configure(icon: icon, screen: screen, hover: .close(index)) { selection in
                 precondition(selection == nil, "Close must never activate a window")
             }.frame
             picker.panel.alphaValue = 0

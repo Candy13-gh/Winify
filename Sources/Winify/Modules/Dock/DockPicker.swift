@@ -25,6 +25,17 @@ enum DockMetrics {
     }
 }
 
+enum DockHover: Equatable {
+    case row(Int)
+    case close(Int)
+
+    var index: Int {
+        switch self {
+        case .row(let index), .close(let index): return index
+        }
+    }
+}
+
 final class DockPicker {
     static func labels(_ titles: [String]) -> [String] {
         let clean = titles.map { $0.split(whereSeparator: \.isNewline).joined(separator: " ")
@@ -103,15 +114,15 @@ final class DockPicker {
     }
 
     @discardableResult
-    func configure(icon: CGRect, screen: CGRect, hoveredRow: Int? = nil,
+    func configure(icon: CGRect, screen: CGRect, hover: DockHover? = nil,
                    completion: @escaping (DockSelection?) -> Void = { _ in }) -> DockPlacement {
         self.completion = completion
         screenFrame = screen
-        return render(icon: icon, hoveredRow: hoveredRow)
+        return render(icon: icon, hover: hover)
     }
 
     @discardableResult
-    private func render(icon: CGRect, hoveredRow: Int? = nil) -> DockPlacement {
+    private func render(icon: CGRect, hover: DockHover? = nil) -> DockPlacement {
         // Capture the mapping for this view. A delayed click must never be
         // redirected to the row that shifted into a closed window's place.
         let indices = visibleIndices
@@ -128,7 +139,7 @@ final class DockPicker {
         let list = DockList(title: title, appIcon: WindowAppIcon.image(for: target.app),
                             labels: labels, windows: windows,
                             placement: placement, ink: Color(white: dark ? 0.96 : 0.12),
-                            hovered: hoveredRow) { [weak self] selection in
+                            hover: hover) { [weak self] selection in
             switch selection {
             case .activate(let row): self?.dismiss(.activate(indices[row]))
             case .close(let row): self?.close(indices[row])
@@ -366,7 +377,7 @@ private struct DockList: View {
     let windows: [DockWindows.Window]
     let placement: DockPlacement
     let ink: Color
-    @ViewState var hovered: Int? = nil
+    @ViewState var hover: DockHover? = nil
     let select: (DockSelection) -> Void
     @Environment(\.displayScale) private var scale
 
@@ -439,22 +450,31 @@ private struct DockList: View {
                         .padding(.trailing, DockMetrics.padding - DockMetrics.closeInset)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .frame(height: DockMetrics.line)
-                        .foregroundStyle(hovered == index ? Color.white : ink)
+                        .foregroundStyle(hover?.index == index ? Color.white : ink)
                         .contentShape(Rectangle())
                     }
-                    let showClose = hovered == index && windows[index].canClose
-                    DockCloseLight(label: labels[index]) { select(.close(index)) }
-                        .opacity(showClose ? 1 : 0)
-                        .allowsHitTesting(showClose)
-                        .accessibilityHidden(!showClose)
-                        .padding(.trailing, DockMetrics.closeInset)
+                    let showClose = hover?.index == index && windows[index].canClose
+                    DockCloseLight(label: labels[index], showCross: hover == .close(index)) {
+                        select(.close(index))
+                    }
+                    .opacity(showClose ? 1 : 0)
+                    .allowsHitTesting(showClose)
+                    .accessibilityHidden(!showClose)
+                    .onHover { inside in
+                        guard windows[index].canClose else { return }
+                        if inside { hover = .close(index) }
+                        else if hover == .close(index) { hover = .row(index) }
+                    }
+                    .padding(.trailing, DockMetrics.closeInset)
                 }
                 .buttonStyle(.plain)
                 .contentShape(Rectangle())
-                .background(hovered == index ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 10))
+                .background(hover?.index == index ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 10))
                 .onHover { inside in
-                    if inside { hovered = index }
-                    else if hovered == index { hovered = nil }
+                    // Entering from the right can deliver the button event first.
+                    if inside {
+                        if hover?.index != index { hover = .row(index) }
+                    } else if hover?.index == index { hover = nil }
                 }
             }
         }
@@ -463,6 +483,7 @@ private struct DockList: View {
 
 private struct DockCloseLight: View {
     let label: String
+    let showCross: Bool
     let close: () -> Void
 
     var body: some View {
@@ -473,7 +494,9 @@ private struct DockCloseLight: View {
                 .overlay(Circle().strokeBorder(ink.opacity(0.22), lineWidth: 0.5))
                 .frame(width: 14, height: 14)
                 .overlay {
-                    Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(ink)
+                    if showCross {
+                        Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(ink)
+                    }
                 }
                 .frame(width: DockMetrics.closeTarget, height: DockMetrics.line)
                 .contentShape(Rectangle())
