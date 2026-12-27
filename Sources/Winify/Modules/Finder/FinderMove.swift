@@ -69,12 +69,14 @@ enum FinderMove {
     // A missing AXDocument is not a conflicting directory. Only accept the
     // signed Finder Sync target during the original, uninterrupted menu action.
     static func acceptsContext(identifier: String?, document: Any?, folder: URL, selected: Bool,
-                               uninterrupted: Bool) -> Bool {
+                               uninterrupted: Bool, requireDesktop: Bool = false) -> Bool {
         guard uninterrupted, local(folder), folder.standardizedFileURL.path != "/" else { return false }
         if let current = destination(identifier: identifier, document: document) {
             return matchesContext(current, folder: folder, selected: selected)
         }
-        return identifier == "FinderWindow" && (document == nil || (document as? String) == "")
+        // A pending move to the desktop must not land in the original
+        // window merely because Finder has hidden its document URL.
+        return !requireDesktop && identifier == "FinderWindow" && (document == nil || (document as? String) == "")
     }
 
     private static func uninterrupted(since time: TimeInterval) -> Bool {
@@ -85,11 +87,44 @@ enum FinderMove {
             }
     }
 
-    static func acceptsMenuPaste(in view: AXUIElement, folder: URL, selected: Bool, since time: TimeInterval) -> Bool {
-        let identifier = attribute(view, kAXIdentifierAttribute) as? String
-        let document = attribute(view, kAXDocumentAttribute)
-        return acceptsContext(identifier: identifier, document: document, folder: folder,
-                              selected: selected, uninterrupted: uninterrupted(since: time))
+    // Finder lists its desktop alongside real windows as a top-level
+    // AXScrollArea. A nested scroll area in a file window is not the desktop.
+    static func desktopRole(_ role: String?, identifier: String?, topLevel: @autoclosure () -> Bool) -> Bool {
+        role == kAXScrollAreaRole && (identifier == "Desktop" || topLevel())
+    }
+
+    static func isWindow(_ element: AXUIElement, of finder: AXUIElement) -> Bool {
+        guard let windows = attribute(finder, kAXWindowsAttribute) as? [AXUIElement] else { return false }
+        return windows.contains { CFEqual($0, element) }
+    }
+
+    struct FileView {
+        let element: AXUIElement
+        let desktop: Bool
+
+        func matches(_ other: Self) -> Bool {
+            if desktop || other.desktop { return desktop && other.desktop }
+            return CFEqual(element, other.element)
+        }
+
+        func accepts(_ folder: URL, selected: Bool, since time: TimeInterval, requireDesktop: Bool) -> Bool {
+            let identifier = desktop ? "Desktop" : attribute(element, kAXIdentifierAttribute) as? String
+            let document = desktop ? nil : attribute(element, kAXDocumentAttribute)
+            return acceptsContext(identifier: identifier, document: document, folder: folder,
+                                  selected: selected, uninterrupted: uninterrupted(since: time),
+                                  requireDesktop: requireDesktop)
+        }
+    }
+
+    // Use only a desktop explicitly reported by Finder. Never simulate a
+    // wallpaper click, and leave the last active folder alone.
+    static func focusDesktop(in finder: AXUIElement, since time: TimeInterval) {
+        guard uninterrupted(since: time),
+              let windows = attribute(finder, kAXWindowsAttribute) as? [AXUIElement],
+              let desktop = windows.first(where: {
+                  desktopRole(attribute($0, kAXRoleAttribute) as? String, identifier: nil, topLevel: true)
+              }), uninterrupted(since: time) else { return }
+        AXUIElementSetAttributeValue(desktop, kAXFocusedAttribute as CFString, kCFBooleanTrue)
     }
 
     // Finder determines the paste target from its own selection. In column

@@ -18,7 +18,9 @@ final class FinderKeys {
         var cutting = true
         var selection: [URL]?
         private(set) var candidate: Int?
-        var pasteRequested = false
+        var deferredPaste: FinderMove.FileView?
+
+        var fromMenu: Bool { selection != nil }
 
         static func menu(_ request: FolderRequest, before count: Int) -> Self? {
             guard request.purpose == .finderCopy || request.purpose == .finderCut,
@@ -149,11 +151,11 @@ final class FinderKeys {
             guard fileViewFocused() else { return false }
             beginCopy(Capture(before: count))
         case .move:
-            guard fileViewFocused(pasting: true) else { return false }
+            guard let view = focusedFileView(pasting: true) else { return false }
             if pending != nil {
-                pending?.pasteRequested = true
+                pending?.deferredPaste = view
             } else if !pasting {
-                beginPaste(count: count, target: nil)
+                beginPaste(count: count, target: nil, keyboardView: view)
             }
         }
         held.insert(code)
@@ -211,18 +213,20 @@ final class FinderKeys {
         cutCount == count ? .move : .paste
     }
 
-    private func beginPaste(count: Int, target: Target?) {
+    private func beginPaste(count: Int, target: Target?, keyboardView: FinderMove.FileView? = nil) {
         ticket &+= 1
         pasting = true
-        request(Self.pasteCommand(count: count, cutCount: cutCount), count: count, target: target, token: ticket)
+        request(Self.pasteCommand(count: count, cutCount: cutCount), count: count, target: target,
+                token: ticket, keyboardView: keyboardView)
     }
 
-    private func request(_ action: FinderMove.Command, count: Int, target: Target?, token: Int, attempt: Int = 0) {
-        // Move is an alternate Edit menu item. After a contextual click,
-        // let menu tracking finish and send Finder the actual Option-Command-V.
-        let desktopMove = action == .move && target?.isDesktopBackground == true
+    private func request(_ action: FinderMove.Command, count: Int, target: Target?, token: Int,
+                         keyboardView: FinderMove.FileView? = nil, attempt: Int = 0) {
+        // A context menu can still be tracking when Finder Sync calls back.
+        // Wait for it on both ends of a cut, before inspecting the file view.
+        let menuCut = action == .copy && pending?.cutting == true && pending?.fromMenu == true
         let menuMove = action == .move && target != nil
-        let delay = attempt == 0 ? (menuMove ? 0.08 : 0) : 0.03
+        let delay = attempt == 0 ? (menuCut || menuMove ? 0.08 : 0) : 0.03
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self, self.ticket == token, let root = self.root, let app = self.app else { return }
             @MainActor func stopRequest(_ reason: String) {
@@ -233,7 +237,8 @@ final class FinderKeys {
             }
             @MainActor func waitForFocus(_ reason: String) {
                 guard attempt < 5 else { return stopRequest(reason) }
-                self.request(action, count: count, target: target, token: token, attempt: attempt + 1)
+                self.request(action, count: count, target: target, token: token,
+                             keyboardView: keyboardView, attempt: attempt + 1)
             }
             let changed = "剪贴板内容已变化，请重新打开右键菜单。"
             let inactive = "访达不在前台，请先点一下目标窗口。"
@@ -242,15 +247,23 @@ final class FinderKeys {
             guard NSPasteboard.general.changeCount == count else { return stopRequest(changed) }
             guard app.isActive, !app.isTerminated else { return waitForFocus(inactive) }
             let isKeyboardPaste = action != .copy && target == nil
-            func matchesTarget(_ view: AXUIElement) -> Bool {
-                guard let target else { return true }
-                return FinderMove.acceptsMenuPaste(in: view, folder: target.folder, selected: target.selected,
-                                                   since: target.menuUptime)
+            func matchesTarget(_ view: FinderMove.FileView) -> Bool {
+                guard let target else { return keyboardView?.matches(view) ?? true }
+                return view.accepts(target.folder, selected: target.selected, since: target.menuUptime,
+                                    requireDesktop: menuMove && target.isDesktopBackground)
             }
             let item = action.usesEditMenu ? FinderMove.command(action, in: root) : nil
             guard self.ticket == token else { return }
             guard let view = self.focusedFileView(pasting: isKeyboardPaste) else { return waitForFocus(lostFocus) }
-            guard matchesTarget(view) else { return waitForFocus(moved) }
+            guard matchesTarget(view) else {
+                // The source window can stay focused after a contextual cut.
+                // Recheck focus on the next turn, never replay a sent move.
+                if attempt == 1, menuMove, let target, target.isDesktopBackground,
+                   !view.desktop, app.isActive {
+                    FinderMove.focusDesktop(in: root, since: target.menuUptime)
+                }
+                return waitForFocus(moved)
+            }
             guard app.isActive else { return stopRequest(inactive) }
             guard NSPasteboard.general.changeCount == count else { return stopRequest(changed) }
             let result = item.map { AXUIElementPerformAction($0, kAXPressAction as CFString) }
@@ -260,7 +273,7 @@ final class FinderKeys {
                 // If the AX action was rejected, recheck the view before sending keys.
                 if item != nil {
                     guard let current = self.focusedFileView(pasting: isKeyboardPaste),
-                          CFEqual(view, current), matchesTarget(current) else { return stopRequest(moved) }
+                          CFEqual(view.element, current.element), matchesTarget(current) else { return stopRequest(moved) }
                 }
                 guard app.isActive else { return stopRequest(inactive) }
                 guard NSPasteboard.general.changeCount == count else { return stopRequest(changed) }
@@ -273,6 +286,7 @@ final class FinderKeys {
                 self.waitForCopy(token, attempts: 40)
             } else {
                 if action == .move {
+                    let desktopMove = view.desktop || target?.isDesktopBackground == true
                     self.log.notice("Finder move requested, desktop: \(desktopMove, privacy: .public)")
                 } else {
                     self.log.notice("Finder paste requested")
@@ -300,7 +314,9 @@ final class FinderKeys {
         if capture.cutting {
             log.notice("Finder cut captured, menu: \(capture.selection != nil, privacy: .public)")
         }
-        if capture.pasteRequested { beginPaste(count: count, target: nil) }
+        if let view = capture.deferredPaste {
+            beginPaste(count: count, target: nil, keyboardView: view)
+        }
     }
 
     private func waitForCopy(_ token: Int, attempts: Int) {
@@ -323,7 +339,7 @@ final class FinderKeys {
         focusedFileView(pasting: pasting) != nil
     }
 
-    private func focusedFileView(pasting: Bool) -> AXUIElement? {
+    private func focusedFileView(pasting: Bool) -> FinderMove.FileView? {
         var value: CFTypeRef?
         guard let root, AXUIElementCopyAttributeValue(root, kAXFocusedUIElementAttribute as CFString, &value) == .success
         else { return nil }
@@ -338,25 +354,30 @@ final class FinderKeys {
             if !pasting && ["sidebar", "sidebaroutline", "pathbar"].contains(id?.lowercased() ?? "") { return nil }
             if ["AXDialog", "AXSystemDialog"].contains(fields[3] as? String ?? "") { return nil }
             roles.append(role)
-            // Finder can expose the desktop as a scroll area without an AXWindow.
-            if role == kAXScrollAreaRole && id == "Desktop" {
-                guard Self.handles(roles, window: id) else { return nil }
-                return (node as! AXUIElement)
+            let element = node as! AXUIElement
+            let parent = fields[2] as CFTypeRef
+            if role == kAXScrollAreaRole,
+               FinderMove.desktopRole(role, identifier: id,
+                                      topLevel: FinderMove.isWindow(element, of: root)) {
+                guard Self.handles(roles, window: "Desktop") else { return nil }
+                return .init(element: element, desktop: true)
             }
             if role == kAXWindowRole || role == kAXApplicationRole {
                 guard Self.handles(roles, window: role == kAXWindowRole ? id : nil) else { return nil }
-                // Some file views lead straight to the application in AX.
-                // Resolve its focused window instead of treating the app as a folder.
                 if role == kAXApplicationRole {
                     var window: CFTypeRef?
                     if AXUIElementCopyAttributeValue(root, kAXFocusedWindowAttribute as CFString, &window) == .success,
                        let window, CFGetTypeID(window) == AXUIElementGetTypeID() {
-                        return (window as! AXUIElement)
+                        let focused = window as! AXUIElement
+                        var windowRole: CFTypeRef?
+                        AXUIElementCopyAttributeValue(focused, kAXRoleAttribute as CFString, &windowRole)
+                        let desktop = FinderMove.desktopRole(windowRole as? String, identifier: nil, topLevel: true)
+                        return .init(element: focused, desktop: desktop)
                     }
                 }
-                return (node as! AXUIElement)
+                return .init(element: element, desktop: id == "Desktop")
             }
-            value = fields[2] as CFTypeRef
+            value = parent
         }
         return nil
     }

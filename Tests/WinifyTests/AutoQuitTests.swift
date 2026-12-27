@@ -444,8 +444,15 @@ enum AutoQuitTests {
         var capture = FinderKeys.Capture(before: 41)
         precondition(!capture.observe(41, files: true))
         precondition(!capture.observe(42, files: false, empty: true))
-        capture.pasteRequested = true
-        precondition(capture.observe(43, files: true) && capture.pasteRequested)
+        let element = AXUIElementCreateApplication(getpid())
+        let desktopView = FinderMove.FileView(element: element, desktop: true)
+        let folderView = FinderMove.FileView(element: element, desktop: false)
+        capture.deferredPaste = desktopView
+        precondition(capture.observe(43, files: true))
+        precondition(capture.deferredPaste?.matches(desktopView) == true)
+        precondition(capture.deferredPaste?.matches(folderView) == false)
+        precondition(!folderView.matches(desktopView))
+        print("PASS  quick keyboard paste retains desktop focus while waiting for Finder Copy")
         precondition(!capture.observe(44, files: true))
         var delayed = FinderKeys.Capture(before: 88)
         precondition(!delayed.observe(89, files: false))
@@ -499,12 +506,25 @@ enum AutoQuitTests {
                                       selected: false, uninterrupted: fresh)
         }
         precondition(desktopPaste("FinderWindow", nil))
+        precondition(!FinderMove.acceptsContext(identifier: "FinderWindow", document: nil, folder: desktop,
+                                                selected: false, uninterrupted: true, requireDesktop: true))
+        precondition(FinderMove.acceptsContext(identifier: "Desktop", document: nil, folder: desktop,
+                                               selected: false, uninterrupted: true, requireDesktop: true))
+        precondition(FinderMove.acceptsContext(identifier: "FinderWindow", document: desktop.absoluteString,
+                                               folder: desktop, selected: false, uninterrupted: true, requireDesktop: true))
         precondition(!desktopPaste("FinderWindow", nil, fresh: false))
         precondition(!desktopPaste("FinderWindow", destination.absoluteString))
         precondition(desktopPaste("Desktop", nil))
+        precondition(FinderMove.desktopRole("AXScrollArea", identifier: nil, topLevel: true))
+        precondition(FinderMove.desktopRole("AXScrollArea", identifier: "Desktop", topLevel: false))
+        precondition(!FinderMove.desktopRole("AXScrollArea", identifier: nil, topLevel: false))
+        precondition(!FinderMove.desktopRole("AXWindow", identifier: "FinderWindow", topLevel: true))
+        precondition(!FinderMove.desktopRole("AXTextField", identifier: "Desktop", topLevel: true))
+        precondition(!FinderKeys.handles(["AXTextField", "AXScrollArea"], window: "Desktop"))
+        print("PASS  Finder desktop recognized by AXWindows membership without a Desktop identifier")
         precondition(desktopPaste("FinderWindow", desktop.absoluteString))
         precondition(!desktopPaste("Desktop", nil, fresh: false))
-        print("PASS  menu cut to desktop accepts missing AXDocument only during a fresh action")
+        print("PASS  menu cut to desktop rejects unknown folders and accepts desktop without AXDocument")
         precondition(!accepts(nil, id: "InfoWindow") && !accepts(nil, id: nil))
         precondition(!accepts("file://remote/Users/Test/Folder%20A/") && !accepts("invalid"))
         print("PASS  same-directory menu paste with missing AXDocument, stale requests and conflicting paths")
@@ -602,6 +622,18 @@ enum AutoQuitTests {
             }
         }
         precondition(cut.cutting && keyboardCut.cutting && !menuCopy.cutting)
+        precondition(cut.fromMenu && !keyboardCut.fromMenu)
+        let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first!
+        let desktopTarget = FinderKeys.Target(.init(purpose: .finderPaste, folders: [desktop],
+                                                    pasteboardCount: count, menuUptime: 1))!
+        precondition(desktopTarget.isDesktopBackground)
+        var desktopCut = cut
+        precondition(desktopCut.confirmedCount(on: board) == count)
+        precondition(FinderKeys.route(kVK_ANSI_V, flags: .maskCommand, files: true, cut: true) == .move)
+        precondition(FinderKeys.pasteCommand(count: count, cutCount: desktopCut.candidate) == .move)
+        precondition(!FinderKeys.Target(.init(purpose: .finderPaste, folders: [desktop],
+                                             selection: [desktop], menuUptime: 1))!.isDesktopBackground)
+        print("PASS  menu cut to desktop via keyboard and background menu, excluding selected folder icons")
         precondition(wrong.confirmedCount(on: board) == nil)
         print("PASS  menu cut and keyboard cut select native Move, menu copy selects Paste")
         let menu = background()
