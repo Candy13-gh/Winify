@@ -70,8 +70,16 @@ struct FinderRename {
         return query
     }
 
+    private var createdOnDesktop: Bool {
+        created && FinderMove.isDesktop(urls[0].deletingLastPathComponent())
+    }
+
+    func appearanceDelay(reduceMotion: Bool) -> Duration {
+        created && !createdOnDesktop && !reduceMotion ? .milliseconds(250) : .zero
+    }
+
     func selectRequest() throws -> Descriptor {
-        if created && FinderMove.isDesktop(urls[0].deletingLastPathComponent()) {
+        if createdOnDesktop {
             // Finder's select command reveals the file in a separate window.
             // Set selection to the named item of Finder's desktop object instead.
             let desktop = try property(0x6465736B) // 'desk'
@@ -123,6 +131,10 @@ struct FinderRename {
             if !matched {
                 try await Task.detached(priority: .userInitiated) { try select() }.value
             }
+            // Finder can enable Rename while the new icon is still animating.
+            // Wait before looking up the command and rechecking the selection.
+            let delay = appearanceDelay(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+            if delay > .zero { try await Task.sleep(for: delay) }
             for _ in 0..<(created ? 14 : 6) {
                 guard active() else { return }
                 if app.isActive, let item = Self.command(in: root),

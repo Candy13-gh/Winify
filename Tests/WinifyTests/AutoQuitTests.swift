@@ -743,12 +743,13 @@ enum AutoQuitTests {
         // Inspect the event without creating a file or interacting with the user's desktop.
         let desktop = FinderMove.destination(identifier: "Desktop", document: nil)!
         let name = "新建文本文档 (2).txt"
-        func createSelection(in folder: URL) throws -> NSAppleEventDescriptor {
+        func newFileJob(in folder: URL) -> FinderRename {
             let request = FolderRequest(purpose: .renameCreatedFile, folders: [folder],
                                         selection: [folder.appendingPathComponent(name, isDirectory: false)], menuUptime: 1)
-            return try FinderRename(request, pid: getpid())!.selectRequest()
+            return FinderRename(request, pid: getpid())!
         }
-        let set = try createSelection(in: desktop)
+        let desktopJob = newFileJob(in: desktop)
+        let set = try desktopJob.selectRequest()
         precondition(set.eventClass == kAECoreSuite && set.eventID == kAESetData)
         let target = set.paramDescriptor(forKeyword: keyDirectObject)!
         precondition(target.forKeyword(AEKeyword(keyAEKeyData))?.typeCodeValue == pSelection)
@@ -758,8 +759,15 @@ enum AutoQuitTests {
         precondition(item.forKeyword(AEKeyword(keyAEKeyData))?.stringValue == name)
         let container = item.forKeyword(AEKeyword(keyAEContainer))!
         precondition(container.forKeyword(AEKeyword(keyAEKeyData))?.typeCodeValue == 0x6465736B)
-        let nested = try createSelection(in: desktop.appendingPathComponent("Desktop", isDirectory: true))
+        let folderJob = newFileJob(in: desktop.appendingPathComponent("Desktop", isDirectory: true))
+        let nested = try folderJob.selectRequest()
         precondition(nested.eventID == kAESelect)
+        precondition(folderJob.appearanceDelay(reduceMotion: false) == .milliseconds(250))
+        precondition(folderJob.appearanceDelay(reduceMotion: true) == .zero)
+        precondition(desktopJob.appearanceDelay(reduceMotion: false) == .zero)
+        precondition(one.appearanceDelay(reduceMotion: false) == .zero)
+        precondition(both.appearanceDelay(reduceMotion: false) == .zero)
+        print("PASS  only automatic rename in animated Finder folders waits for the new icon")
         print("PASS  desktop creation sets Finder selection by name without revealing a folder window")
         precondition(FinderRename.isRename(identifier: "cmdRename:", title: nil))
         precondition(FinderRename.isRename(identifier: nil, title: "给2个项目重新命名…"))
