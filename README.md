@@ -2,12 +2,12 @@
 
 在 Mac 上保留惯用的 Windows 操作。点绿灯最大化，点 Dock 图标最小化，在访达里用 ⌘X 和 ⌘V 移动文件。也可以用 Alt + Tab 在同一应用的不同窗口之间切换。
 
-Winify 是一个用 Swift 编写的 macOS 菜单栏工具。九个模块按需添加，移除模块会保留它的设置。
+Winify 是一个用 Swift 编写的 macOS 菜单栏工具。十个模块按需添加，移除模块会保留它的设置。
 
 [从源码安装](#从源码安装) · [使用指南](Docs/Guide.md) · [参与开发](CONTRIBUTING.md) · [项目鸣谢](THIRD_PARTY.md)
 
 <p>
-  <img src="Docs/Dashboard.png" width="288" alt="主窗口，示例中启用了九个模块中的四个">
+  <img src="Docs/Dashboard.png" width="288" alt="主窗口，示例中启用了四个模块">
   <img src="Docs/Mouse.png" width="404" alt="独立的鼠标设置窗口，可调整滚动方向、速度和组合键">
 </p>
 
@@ -19,6 +19,7 @@ Winify 是一个用 Swift 编写的 macOS 菜单栏工具。九个模块按需�
 | [绿灯最大化](Docs/Guide.md#绿灯最大化) | 单击绿灯放大或还原，拖动放大的窗口时恢复大小 | 辅助功能 |
 | [Dock 强化](Docs/Guide.md#dock-强化) | 单窗口点击最小化或恢复，多窗口点击显示选择列表 | 辅助功能 |
 | [窗口切换](Docs/Guide.md#窗口切换) | ⌥ Tab 按窗口切换，包含最小化窗口，保留系统 ⌘ Tab | 辅助功能 |
+| [输入法切换](Docs/Guide.md#输入法切换) | 轻点 Shift 切换 ABC，⌘ Shift 切同语言，⌥ Shift 切语言，可选 ⌘ 空格循环全部 | 辅助功能 |
 | [鼠标优化](Docs/Guide.md#鼠标优化) | 独立调整滚轮方向、平滑度、速度及组合键，保留触控板手势 | 辅助功能 |
 | [修饰键互换](Docs/Guide.md#修饰键互换) | 为外接非苹果键盘互换 Ctrl 和 ⌘，可按设备排除 | 使用系统 HID 映射 |
 | [新建文件](Docs/Guide.md#新建文件) | 在访达和桌面右键新建文本、Markdown 和 Office 文件，可增减类型 | 访达扩展、完全磁盘访问权限 |

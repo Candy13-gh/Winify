@@ -29,7 +29,7 @@ enum WinifyPanel: Hashable {
         case .module(.autoQuit): return CGSize(width: 564, height: 651)
         case .module(.newFile): return CGSize(width: 500, height: 478)
         case .module(.clipboard): return CGSize(width: 460, height: 206)
-        case .module(.switcher): return CGSize(width: 460, height: 286)
+        case .module(.inputSource), .module(.switcher): return CGSize(width: 460, height: 286)
         case .module(.keyboard): return CGSize(width: 460, height: 336)
         case .module(.dock): return CGSize(width: 460, height: 251)
         case .module(.mouse): return CGSize(width: 474, height: 481)
@@ -46,7 +46,7 @@ enum WinifyPanel: Hashable {
         case .module(.autoQuit): return CGSize(width: 460, height: 459)
         case .module(.newFile): return CGSize(width: 460, height: 390)
         case .module(.clipboard): return CGSize(width: 420, height: 206)
-        case .module(.switcher): return CGSize(width: 420, height: 286)
+        case .module(.inputSource), .module(.switcher): return CGSize(width: 420, height: 286)
         case .module(.keyboard): return CGSize(width: 420, height: 326)
         case .module(.dock): return CGSize(width: 420, height: 251)
         case .module(.mouse): return CGSize(width: 424, height: 481)
@@ -95,8 +95,8 @@ final class WinifyWindows: NSObject, NSWindowDelegate {
             AutoQuitView(model: model.autoQuit).padding(16)
         case .module(.mouse):
             MouseView(model: model.mouse).padding(16)
-        case .module(.switcher):
-            SwitcherView(model: model.switcher).padding(16)
+        case .module(let id) where id == .switcher || id == .inputSource:
+            SwitcherView(model: model.switcher, module: id).padding(16)
         case .module(.keyboard):
             KeyboardView(model: model.keyboard).padding(16)
         case .module(.dock):

@@ -27,6 +27,7 @@ private struct ModuleIcon: View {
         case .refresh: return ("arrow.clockwise", [.mint, .teal])
         case .mouse: return ("computermouse.fill", [.pink, .purple])
         case .switcher: return ("rectangle.on.rectangle", [.blue, .indigo])
+        case .inputSource: return ("globe", [.cyan, .blue])
         case .keyboard: return ("keyboard.fill", [.orange, .pink])
         case .dock: return ("dock.rectangle", [.teal, .indigo])
         case .maximize:

@@ -98,12 +98,13 @@ enum AutoQuitTests {
         ModuleID.autoQuit.setAdded(false, in: modules)
         precondition(model.status == .off && model.rules.delay == rules.delay)
         precondition(ModuleID.added(in: modules).isEmpty)
-        precondition(ModuleID.allCases == [.autoQuit, .newFile, .clipboard, .refresh, .maximize, .mouse, .dock, .keyboard, .switcher])
+        precondition(ModuleID.allCases == [.autoQuit, .newFile, .clipboard, .refresh, .maximize, .mouse, .dock, .keyboard, .switcher, .inputSource])
         checkMaximize(modules, defaults: store)
         checkMouse(modules, defaults: store)
         checkDock(modules, defaults: store)
         checkKeyboard(modules, defaults: store)
         checkSwitcher(modules, defaults: store)
+        checkInputSources(modules, defaults: store)
         ModuleID.newFile.setAdded(true, in: modules)
         // An old root selection is not a system privacy grant.
         store.set(try FullDiskAccess.root.bookmarkData(options: [.withoutImplicitSecurityScope]),
@@ -256,6 +257,10 @@ enum AutoQuitTests {
         try capture(windows.window(for: .permissions(.switcher)), "switcher-access", .darkAqua)
         try checkSwitchPanel()
         registry.switcher.enabled = false
+        registry.switcher.inputEnabled = true
+        try capture(windows.window(for: .module(.inputSource)), "input-source", .aqua)
+        try capture(windows.window(for: .permissions(.inputSource)), "input-source-access", .darkAqua)
+        registry.switcher.inputEnabled = false
         registry.keyboard.start()
         registry.keyboard.enabled = true
         let keyboardPanel = windows.window(for: .module(.keyboard))
@@ -344,7 +349,7 @@ enum AutoQuitTests {
         precondition(!preview.trusted)
         print("PASS  permission changes in the same settings window")
         click(picker, at: CGPoint(x: 110, y: 37))
-        precondition(choices == [.switcher])
+        precondition(choices == [.inputSource])
         preview.rules.current = []
         filePanel.alphaValue = 0
         module.alphaValue = 0

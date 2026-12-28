@@ -64,7 +64,7 @@ final class WinifyModules: ObservableObject {
 
 // Only implemented modules belong in the catalog.
 enum ModuleID: String, CaseIterable, Identifiable {
-    case autoQuit, newFile, clipboard, refresh, maximize, mouse, dock, keyboard, switcher
+    case autoQuit, newFile, clipboard, refresh, maximize, mouse, dock, keyboard, switcher, inputSource
     var id: Self { self }
 
     var title: String {
@@ -78,6 +78,7 @@ enum ModuleID: String, CaseIterable, Identifiable {
         case .dock: return "Dock 强化"
         case .keyboard: return "修饰键互换"
         case .switcher: return "窗口切换"
+        case .inputSource: return "输入法切换"
         }
     }
 
@@ -92,6 +93,7 @@ enum ModuleID: String, CaseIterable, Identifiable {
         case .dock: return "点击应用图标最小化、恢复或选择窗口"
         case .keyboard: return "互换外接非苹果键盘的 Ctrl 和 ⌘"
         case .switcher: return "用 ⌥ Tab 切换窗口，包含最小化窗口"
+        case .inputSource: return "轻点 Shift 切换 ABC，组合键切换输入法"
         }
     }
 
@@ -105,7 +107,7 @@ enum ModuleID: String, CaseIterable, Identifiable {
         case .mouse: return model.mouse.listening
         case .dock: return model.dock.listening
         case .keyboard: return model.keyboard.ready
-        case .switcher: return model.switcher.listening
+        case .switcher, .inputSource: return isAdded(in: model) && model.switcher.listening
         }
     }
 
@@ -120,6 +122,7 @@ enum ModuleID: String, CaseIterable, Identifiable {
         case .dock: return model.dock.enabled
         case .keyboard: return model.keyboard.enabled
         case .switcher: return model.switcher.enabled
+        case .inputSource: return model.switcher.inputEnabled
         }
     }
 
@@ -134,6 +137,7 @@ enum ModuleID: String, CaseIterable, Identifiable {
         case .dock: model.dock.enabled = enabled
         case .keyboard: model.keyboard.enabled = enabled
         case .switcher: model.switcher.enabled = enabled
+        case .inputSource: model.switcher.inputEnabled = enabled
         }
     }
 

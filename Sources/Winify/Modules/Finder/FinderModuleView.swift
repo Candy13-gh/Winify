@@ -8,7 +8,7 @@ struct FinderModuleView: View {
         case .newFile: return $model.newFile
         case .clipboard: return $model.clipboard
         case .refresh: return $model.refreshMenu
-        case .autoQuit, .maximize, .mouse, .dock, .keyboard, .switcher: return .constant(false)
+        case .autoQuit, .maximize, .mouse, .dock, .keyboard, .switcher, .inputSource: return .constant(false)
         }
     }
 
@@ -32,7 +32,7 @@ struct FinderModuleView: View {
                 }.padding(.horizontal, 15).panelSurface()
             case .refresh:
                 Label("右击文件夹空白处或桌面，选择「刷新」。", systemImage: "arrow.clockwise").surface()
-            case .autoQuit, .maximize, .mouse, .dock, .keyboard, .switcher: EmptyView()
+            case .autoQuit, .maximize, .mouse, .dock, .keyboard, .switcher, .inputSource: EmptyView()
             }
         }
     }

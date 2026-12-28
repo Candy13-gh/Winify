@@ -7,6 +7,18 @@ final class Switcher: ObservableObject {
     private var tap: SwitchTap?
     @Published private(set) var trusted = false
     @Published private(set) var listening = false
+    @Published var inputActions: Set<InputShortcut> {
+        didSet {
+            defaults.set(inputActions.map(\.rawValue).sorted(), forKey: "inputSource.shortcuts")
+            refresh()
+        }
+    }
+    @Published var inputEnabled: Bool {
+        didSet {
+            defaults.set(inputEnabled, forKey: "inputSource.enabled")
+            refresh()
+        }
+    }
     @Published var enabled: Bool {
         didSet {
             defaults.set(enabled, forKey: "switcher.enabled")
@@ -16,6 +28,9 @@ final class Switcher: ObservableObject {
 
     init(defaults: UserDefaults) {
         self.defaults = defaults
+        let saved = defaults.stringArray(forKey: "inputSource.shortcuts")
+        inputActions = saved.map { Set($0.compactMap(InputShortcut.init(rawValue:))) } ?? InputShortcut.defaults
+        inputEnabled = defaults.bool(forKey: "inputSource.enabled")
         enabled = defaults.bool(forKey: "switcher.enabled")
     }
 
@@ -26,12 +41,13 @@ final class Switcher: ObservableObject {
 
     func refresh() {
         guard running else { return }
-        let allowed = enabled && AXIsProcessTrusted()
+        let allowed = (enabled || inputEnabled) && AXIsProcessTrusted()
         if trusted != allowed { trusted = allowed }
         if !allowed || tap?.active != true {
             tap?.stop()
             tap = allowed ? SwitchTap() : nil
         }
+        tap?.configure(windows: enabled, actions: inputEnabled ? inputActions : [])
         let active = tap?.active == true
         if active != listening { listening = active }
     }
@@ -108,6 +124,10 @@ final class SwitchSession {
 private final class SwitchTap {
     private var port: CFMachPort?
     private var keys = SwitchKeys()
+    private var windowsEnabled = false
+    private var inputs: InputSources?
+    private var actions = Set<InputShortcut>()
+    private var shortcuts = InputShortcuts()
     private var session: SwitchSession?
     private let worker = DispatchQueue(label: "Winify.SwitchWindows", qos: .userInteractive)
 
@@ -117,7 +137,9 @@ private final class SwitchTap {
     }
 
     init?() {
-        let mask = [CGEventType.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+        let mask = [CGEventType.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .rightMouseDown,
+                    .otherMouseDown, .leftMouseUp, .rightMouseUp, .otherMouseUp, .leftMouseDragged,
+                    .rightMouseDragged, .otherMouseDragged, .scrollWheel]
             .reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
         guard let port = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
                 options: .defaultTap, eventsOfInterest: mask, callback: { _, type, event, info in
@@ -131,7 +153,22 @@ private final class SwitchTap {
         CGEvent.tapEnable(tap: port, enable: true)
     }
 
+    func configure(windows: Bool, actions: Set<InputShortcut>) {
+        if windowsEnabled != windows {
+            windowsEnabled = windows
+            keys = SwitchKeys()
+            cancel()
+        }
+        if self.actions != actions {
+            self.actions = actions
+            shortcuts = InputShortcuts()
+            if actions.isEmpty { inputs = nil }
+            else if inputs == nil { inputs = InputSources() }
+        }
+    }
+
     func stop() {
+        inputs = nil
         cancel()
         if let port { CFMachPortInvalidate(port) }
         port = nil
@@ -143,13 +180,28 @@ private final class SwitchTap {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             cancel()
             keys = SwitchKeys()
+            shortcuts = InputShortcuts()
             if let port { CGEvent.tapEnable(tap: port, enable: true) }
             return false
         }
+        // Both modules share this tap so a consumed Tab still cancels Option-Shift.
+        if let inputs {
+            let keyboard = type == .flagsChanged || type == .keyDown || type == .keyUp
+            let code = keyboard ? Int(event.getIntegerValueField(.keyboardEventKeycode)) : 0
+            let result = shortcuts.route(type, code: code, flags: event.flags, time: event.timestamp,
+                                         repeated: type == .keyDown && event.getIntegerValueField(.keyboardEventAutorepeat) != 0,
+                                         enabled: actions)
+            if let action = result.action {
+                DispatchQueue.main.async { [weak inputs] in inputs?.perform(action) }
+            }
+            if result.consume { return true }
+        }
+        guard windowsEnabled else { return false }
         if type == .leftMouseDown || type == .rightMouseDown || type == .otherMouseDown {
             if let session, type != .leftMouseDown || session.panel?.contains(event.location) != true { cancel() }
             return false
         }
+        guard type == .keyDown || type == .keyUp || type == .flagsChanged else { return false }
         let code = Int(event.getIntegerValueField(.keyboardEventKeycode))
         // A new shortcut takes precedence over a slow, already released switch.
         if session?.released == true && type == .keyDown &&

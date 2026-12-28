@@ -37,7 +37,7 @@ struct PermissionView: View {
                         (module == .maximize && !model.maximize.listening) ||
                         (module == .mouse && !model.mouse.listening) ||
                         (module == .dock && !model.dock.listening) ||
-                        (module == .switcher && !model.switcher.listening))
+                        ([.switcher, .inputSource].contains(module) && !model.switcher.listening))
                     let failed = module == .mouse ? "滚轮监听暂不可用" : [.maximize, .dock].contains(module) ? "鼠标监听暂不可用" : "快捷键暂不可用"
                     row("accessibility", retry ? failed : "辅助功能", trusted && !retry,
                         retry ? "重试" : "去授权") {
@@ -65,7 +65,7 @@ struct PermissionView: View {
         case .maximize: return model.maximize.trusted
         case .mouse: return model.mouse.trusted
         case .dock: return model.dock.trusted
-        case .switcher: return model.switcher.trusted
+        case .switcher, .inputSource: return model.switcher.trusted
         default: return finder.trusted
         }
     }
