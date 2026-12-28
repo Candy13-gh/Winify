@@ -298,7 +298,9 @@ final class FinderKeys {
             let lostFocus = "访达焦点不在文件区域，请点击文件或空白处后重试。"
             let moved = "无法确认原来的粘贴位置，请在目标位置重新粘贴。"
             guard NSPasteboard.general.changeCount == count else { return stopRequest(changed) }
-            if attempt == 0, let target, desktopPaste, !app.isTerminated,
+            let menuWindow = desktopPaste
+                ? FinderMove.menuWindow(at: target?.desktopPoint, pid: app.processIdentifier) : nil
+            if attempt == 0, let target, desktopPaste, menuWindow == nil, !app.isTerminated,
                self.focusedFileView(pasting: false)?.desktop != true,
                FinderMove.uninterrupted(since: target.menuUptime),
                let files = DesktopPaste.files(on: .general, count: count) {
@@ -313,7 +315,8 @@ final class FinderKeys {
             let isKeyboardPaste = action != .copy && target == nil
             func matchesTarget(_ view: FinderMove.FileView) -> Bool {
                 guard let target else { return keyboardView?.matches(view) ?? true }
-                return view.accepts(target.folder, selected: target.selected, since: target.menuUptime)
+                return view.accepts(target.folder, selected: target.selected, since: target.menuUptime,
+                                    menuWindow: menuWindow)
             }
             let item = action.usesEditMenu ? FinderMove.command(action, in: root) : nil
             guard self.ticket == token else { return }
@@ -321,7 +324,7 @@ final class FinderKeys {
             guard matchesTarget(view) else {
                 // The source window can stay focused when right-clicking the desktop.
                 // Recheck focus on the next turn, never replay a sent move.
-                if attempt == 1, desktopPaste, var target, !view.desktop,
+                if attempt == 1, desktopPaste, menuWindow == nil, var target, !view.desktop,
                    let point = target.desktopPoint, NSPasteboard.general.changeCount == count,
                    FinderMove.focusDesktop(at: point, finder: app, since: target.menuUptime, marker: self.marker) {
                     // The focus click itself is a leftMouseDown. Re-arm the
@@ -330,6 +333,11 @@ final class FinderKeys {
                     target.menuUptime = ProcessInfo.processInfo.systemUptime
                     self.log.notice("Requested Finder desktop focus")
                     return self.request(action, count: count, target: target, token: token, attempt: attempt + 1)
+                }
+                if attempt == 12 && desktopPaste {
+                    let sameWindow = menuWindow.map { CFEqual($0, view.element) } ?? false
+                    let fresh = target.map { FinderMove.uninterrupted(since: $0.menuUptime) } ?? false
+                    self.log.notice("Desktop target rejected: window \(menuWindow != nil, privacy: .public), focused \(sameWindow, privacy: .public), desktop \(view.desktop, privacy: .public), uninterrupted \(fresh, privacy: .public)")
                 }
                 return waitForFocus(moved)
             }

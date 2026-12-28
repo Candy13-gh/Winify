@@ -69,15 +69,19 @@ enum FinderMove {
     // A missing AXDocument is not a conflicting directory. Only accept the
     // signed Finder Sync target during the original, uninterrupted menu action.
     static func acceptsContext(identifier: String?, document: Any?, folder: URL, selected: Bool,
-                               uninterrupted: Bool) -> Bool {
+                               uninterrupted: Bool, clickedWindow: Bool = false) -> Bool {
         guard uninterrupted, local(folder), folder.standardizedFileURL.path != "/" else { return false }
         if let current = destination(identifier: identifier, document: document) {
             return matchesContext(current, folder: folder, selected: selected)
         }
-        // Both Paste and Move can land in the source window when Finder
-        // opens a desktop context menu without changing keyboard focus.
-        guard selected || !isDesktop(folder) else { return false }
-        return identifier == "FinderWindow" && (document == nil || (document as? String) == "")
+        guard document == nil || (document as? String) == "" else { return false }
+        // A Finder window displaying ~/Desktop can have no AXDocument. A
+        // desktop background click can also leave an unrelated window focused.
+        // Only the former has the original menu point inside the focused window.
+        if !selected && isDesktop(folder) {
+            return clickedWindow && (identifier == "FinderWindow" || identifier?.isEmpty != false)
+        }
+        return identifier == "FinderWindow"
     }
 
     static func uninterrupted(since time: TimeInterval) -> Bool {
@@ -108,12 +112,40 @@ enum FinderMove {
             return CFEqual(element, other.element)
         }
 
-        func accepts(_ folder: URL, selected: Bool, since time: TimeInterval) -> Bool {
+        func accepts(_ folder: URL, selected: Bool, since time: TimeInterval, menuWindow: AXUIElement?) -> Bool {
+            if let menuWindow, desktop || !CFEqual(menuWindow, element) { return false }
             let identifier = desktop ? "Desktop" : attribute(element, kAXIdentifierAttribute) as? String
             let document = desktop ? nil : attribute(element, kAXDocumentAttribute)
             return acceptsContext(identifier: identifier, document: document, folder: folder,
-                                  selected: selected, uninterrupted: uninterrupted(since: time))
+                                  selected: selected, uninterrupted: uninterrupted(since: time),
+                                  clickedWindow: menuWindow != nil)
         }
+    }
+
+    // Finder Sync reports the same URL for the desktop surface and a folder
+    // window. Resolve the original point after the menu closes, without clicks.
+    static func menuWindow(at point: CGPoint?, pid: pid_t) -> AXUIElement? {
+        guard let point, point.x.isFinite, point.y.isFinite else { return nil }
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x),
+                                               Float(point.y), &hit) == .success, var node = hit else { return nil }
+        var owner: pid_t = 0
+        guard AXUIElementGetPid(node, &owner) == .success, owner == pid else { return nil }
+        for _ in 0..<12 {
+            guard let role = attribute(node, kAXRoleAttribute) as? String else { return nil }
+            if role == kAXWindowRole { return node }
+            if role == kAXApplicationRole || role == kAXMenuRole || role == kAXMenuItemRole ||
+                role == kAXToolbarRole || role == kAXSheetRole { return nil }
+            if let window = attribute(node, kAXWindowAttribute),
+               CFGetTypeID(window) == AXUIElementGetTypeID(),
+               attribute(window as! AXUIElement, kAXRoleAttribute) as? String == kAXWindowRole {
+                return (window as! AXUIElement)
+            }
+            guard let parent = attribute(node, kAXParentAttribute),
+                  CFGetTypeID(parent) == AXUIElementGetTypeID() else { return nil }
+            node = parent as! AXUIElement
+        }
+        return nil
     }
 
     static func blankDesktopPath(_ roles: [String]) -> Bool {

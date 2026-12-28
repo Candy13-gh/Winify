@@ -508,10 +508,21 @@ enum AutoQuitTests {
         precondition(accepts("file://localhost/Users/Test/Folder%20A/"))
         precondition(!accepts(nil, fresh: false) && !accepts(destination, fresh: false))
         precondition(!accepts(child) && !accepts(desktop.absoluteString))
-        func desktopPaste(_ id: String, _ document: String?, fresh: Bool = true) -> Bool {
+        func desktopPaste(_ id: String?, _ document: String?, fresh: Bool = true, clicked: Bool = false) -> Bool {
             FinderMove.acceptsContext(identifier: id, document: document, folder: desktop,
-                                      selected: false, uninterrupted: fresh)
+                                      selected: false, uninterrupted: fresh, clickedWindow: clicked)
         }
+        precondition(desktopPaste("FinderWindow", nil, clicked: true))
+        precondition(desktopPaste("FinderWindow", "", clicked: true))
+        precondition(desktopPaste(nil, nil, clicked: true))
+        precondition(!desktopPaste("InfoWindow", nil, clicked: true))
+        precondition(!desktopPaste("FinderWindow", destination.absoluteString, clicked: true))
+        precondition(!desktopPaste("FinderWindow", nil, fresh: false, clicked: true))
+        let otherWindow = AXUIElementCreateSystemWide()
+        let now = ProcessInfo.processInfo.systemUptime
+        precondition(!folderView.accepts(desktop, selected: false, since: now, menuWindow: otherWindow))
+        precondition(!desktopView.accepts(desktop, selected: false, since: now, menuWindow: element))
+        print("PASS  Desktop folder window accepts missing AXDocument only for a verified uninterrupted menu hit")
         precondition(!desktopPaste("FinderWindow", nil))
         precondition(!desktopPaste("FinderWindow", ""))
         precondition(!desktopPaste("FinderWindow", "/"))
