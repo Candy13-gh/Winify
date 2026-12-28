@@ -190,8 +190,17 @@ final class FinderKeys {
         let folder: URL
         let selected: Bool
         var menuUptime: TimeInterval
-        var desktopPoint: CGPoint?
+        var menuPoint: CGPoint?
         var isDesktopBackground: Bool { !selected && FinderMove.isDesktop(folder) }
+
+        // A context click does not necessarily change keyboard focus. Leave
+        // selected folder icons and already focused views on Finder's Edit path.
+        func needsDirectPaste(focused: FinderMove.FileView?, menuWindow: AXUIElement?) -> Bool {
+            guard !selected else { return false }
+            guard let focused else { return true }
+            if isDesktopBackground && menuWindow == nil { return !focused.desktop }
+            return !focused.accepts(folder, selected: false, since: menuUptime, menuWindow: menuWindow)
+        }
 
         init?(_ request: FolderRequest) {
             guard request.purpose == .finderPaste, request.folders.count == 1, let time = request.menuUptime,
@@ -200,7 +209,7 @@ final class FinderKeys {
             self.folder = folder
             menuUptime = time
             selected = request.selection != nil
-            desktopPoint = selected ? nil : request.desktopPoint
+            menuPoint = selected ? nil : request.menuPoint
         }
     }
 
@@ -252,7 +261,7 @@ final class FinderKeys {
                 token: ticket, keyboardView: keyboardView)
     }
 
-    @MainActor private func pasteToDesktop(_ paste: DesktopPaste, target: Target, count: Int, token: Int) async {
+    @MainActor private func pasteDirectly(_ paste: FinderDirectPaste, target: Target, count: Int, token: Int) async {
         let available = await Task.detached(priority: .userInitiated) { paste.available() }.value
         guard ticket == token else { return }
         guard available, app?.isTerminated == false, NSPasteboard.general.changeCount == count,
@@ -263,23 +272,22 @@ final class FinderKeys {
         }
         cutCount = nil
         pasting = false
-        log.notice("Finder desktop command requested, move: \(paste.move, privacy: .public)")
+        log.notice("Finder targeted command requested, move: \(paste.move, privacy: .public)")
         let result = await Task.detached(priority: .userInitiated) { paste.send() }.value
         guard result != 0 else { return }
-        log.notice("Finder desktop command returned \(result, privacy: .public)")
+        log.notice("Finder targeted command returned \(result, privacy: .public)")
         guard ticket == token, result != userCanceledErr else { return }
         let detail = result == errAEEventNotPermitted
             ? "未获控制访达的授权，请重新选择文件后粘贴。"
-            : "请先检查桌面和来源文件夹。访达未确认操作完成，Winify 没有重复执行。"
+            : "请先检查目标和来源文件夹。访达未确认操作完成，Winify 没有重复执行。"
         FinderNotice.show("无法确认粘贴结果", detail)
     }
 
     private func request(_ action: FinderMove.Command, count: Int, target: Target?, token: Int,
                          keyboardView: FinderMove.FileView? = nil, attempt: Int = 0) {
-        // A context menu can still be tracking when Finder Sync calls back.
-        let menuMove = action == .move && target != nil
+        // Let the menu close before hit-testing the original click.
         let desktopPaste = target?.isDesktopBackground == true
-        let delay = attempt == 0 ? (menuMove || desktopPaste ? 0.08 : 0) : 0.03
+        let delay = attempt == 0 ? (target != nil ? 0.08 : 0) : 0.03
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self, self.ticket == token, let root = self.root, let app = self.app else { return }
             @MainActor func stopRequest(_ reason: String) {
@@ -298,16 +306,16 @@ final class FinderKeys {
             let lostFocus = "访达焦点不在文件区域，请点击文件或空白处后重试。"
             let moved = "无法确认原来的粘贴位置，请在目标位置重新粘贴。"
             guard NSPasteboard.general.changeCount == count else { return stopRequest(changed) }
-            let menuWindow = desktopPaste
-                ? FinderMove.menuWindow(at: target?.desktopPoint, pid: app.processIdentifier) : nil
-            if attempt == 0, let target, desktopPaste, menuWindow == nil, !app.isTerminated,
-               self.focusedFileView(pasting: false)?.desktop != true,
+            let menuWindow = FinderMove.menuWindow(at: target?.menuPoint, pid: app.processIdentifier)
+            if attempt == 0, let target, !app.isTerminated,
                FinderMove.uninterrupted(since: target.menuUptime),
-               let files = DesktopPaste.files(on: .general, count: count) {
-                let paste = DesktopPaste(files: files, destination: target.folder,
-                                         move: action == .move, pid: app.processIdentifier)
+               target.needsDirectPaste(focused: app.isActive ? self.focusedFileView(pasting: false) : nil,
+                                       menuWindow: menuWindow),
+               let files = FinderDirectPaste.files(on: .general, count: count) {
+                let paste = FinderDirectPaste(files: files, destination: target.folder,
+                                              move: action == .move, pid: app.processIdentifier)
                 Task { @MainActor in
-                    await self.pasteToDesktop(paste, target: target, count: count, token: token)
+                    await self.pasteDirectly(paste, target: target, count: count, token: token)
                 }
                 return
             }
@@ -322,14 +330,26 @@ final class FinderKeys {
             guard self.ticket == token else { return }
             guard let view = self.focusedFileView(pasting: isKeyboardPaste) else { return waitForFocus(lostFocus) }
             guard matchesTarget(view) else {
+                // A collision, cross-volume move or missing Automation access
+                // needs Finder's interactive command. Raise only the verified
+                // destination, then recheck focus before sending anything.
+                if attempt == 1, let target, let menuWindow,
+                   view.desktop || !CFEqual(menuWindow, view.element),
+                   FinderMove.FileView(element: menuWindow, desktop: false)
+                       .accepts(target.folder, selected: false, since: target.menuUptime, menuWindow: menuWindow),
+                   NSPasteboard.general.changeCount == count {
+                    AXUIElementSetAttributeValue(menuWindow, kAXMainAttribute as CFString, kCFBooleanTrue)
+                    AXUIElementPerformAction(menuWindow, kAXRaiseAction as CFString)
+                    return waitForFocus(moved)
+                }
                 // The source window can stay focused when right-clicking the desktop.
                 // Recheck focus on the next turn, never replay a sent move.
                 if attempt == 1, desktopPaste, menuWindow == nil, var target, !view.desktop,
-                   let point = target.desktopPoint, NSPasteboard.general.changeCount == count,
+                   let point = target.menuPoint, NSPasteboard.general.changeCount == count,
                    FinderMove.focusDesktop(at: point, finder: app, since: target.menuUptime, marker: self.marker) {
                     // The focus click itself is a leftMouseDown. Re-arm the
                     // interruption check, consume the point and recheck focus.
-                    target.desktopPoint = nil
+                    target.menuPoint = nil
                     target.menuUptime = ProcessInfo.processInfo.systemUptime
                     self.log.notice("Requested Finder desktop focus")
                     return self.request(action, count: count, target: target, token: token, attempt: attempt + 1)

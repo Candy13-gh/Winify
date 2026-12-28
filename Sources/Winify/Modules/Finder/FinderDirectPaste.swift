@@ -1,9 +1,9 @@
 import AppKit
 import Carbon
 
-// Finder's Edit menu acts on its focused view. For a desktop context menu
-// the extension already knows the destination, so give it to Finder directly.
-struct DesktopPaste {
+// Finder's Edit menu acts on the focused view. For a background context
+// menu, address the destination reported by the signed extension directly.
+struct FinderDirectPaste {
     let files: [URL]
     let destination: URL
     let move: Bool
@@ -20,7 +20,11 @@ struct DesktopPaste {
     // Leave collisions, same-folder duplicates, links and cross-volume moves
     // to the interactive Finder command. Never split a multi-item operation.
     func canAddressDirectly() -> Bool {
-        guard !files.isEmpty, let target = try? FileIdentity(destination) else { return false }
+        guard !files.isEmpty, destination.isFileURL, destination.host?.isEmpty != false || destination.host?.lowercased() == "localhost",
+              destination.standardizedFileURL.path != "/", !destination.pathComponents.contains(".."),
+              let target = try? FileIdentity(destination) else { return false }
+        var directory = stat()
+        guard lstat(destination.path, &directory) == 0, directory.st_mode & S_IFMT == S_IFDIR else { return false }
         var names = Set<String>()
         for file in files {
             guard file.isFileURL, file.host?.isEmpty != false, file.pathComponents.count > 1,

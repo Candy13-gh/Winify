@@ -7,13 +7,13 @@
     <key>CFBundleName</key><string>Winify</string>
     <key>CFBundleDisplayName</key><string>Winify</string>
     <key>CFBundleShortVersionString</key><string>0.2.1</string>
-    <key>CFBundleVersion</key><string>80</string>
+    <key>CFBundleVersion</key><string>81</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleIconFile</key><string>Winify</string>
     <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
     <key>LSUIElement</key><true/>
     <key>NSAppleEventsUsageDescription</key>
-    <string>Winify 需要控制访达以核对重命名的选中项目，或在桌面粘贴时保留原窗口焦点和访达撤销记录。</string>
+    <string>Winify 需要控制访达以核对重命名的选中项目，或向后台窗口和桌面粘贴时保留原窗口焦点和访达撤销记录。</string>
     <key>NSDesktopFolderUsageDescription</key>
     <string>Winify 需要访问“桌面”来执行你选择的新建、复制、粘贴、移动或删除操作。粘贴文字和图片会在这里保存为 TXT 和 PNG 文件。</string>
     <key>NSDocumentsFolderUsageDescription</key>

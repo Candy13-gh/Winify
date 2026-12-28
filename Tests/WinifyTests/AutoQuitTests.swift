@@ -178,7 +178,7 @@ enum AutoQuitTests {
         finder.refreshMenu = false
         precondition(finder.settings.message == "off")
         try checkNewFiles()
-        try checkDesktopPaste()
+        try checkDirectPaste()
         try checkRename()
         try checkRemovals()
         print("PASS  module catalog, enable, disable, persistence")
@@ -666,13 +666,13 @@ enum AutoQuitTests {
         }
         let anchor = CGPoint(x: -400, y: 320)
         let request = FolderRequest(purpose: .finderPaste, folders: [desktop], pasteboardCount: count,
-                                    menuUptime: 1, desktopPoint: anchor)
+                                    menuUptime: 1, menuPoint: anchor)
         let decoded = try PropertyListDecoder().decode(FolderRequest.self, from: PropertyListEncoder().encode(request))
-        precondition(FinderKeys.Target(decoded)?.desktopPoint == anchor)
+        precondition(FinderKeys.Target(decoded)?.menuPoint == anchor)
         var folderIcon = decoded
         folderIcon.selection = [desktop]
-        precondition(FinderKeys.Target(folderIcon)?.desktopPoint == nil)
-        print("PASS  Finder desktop anchor survives IPC, excludes icons, window contents and controls")
+        precondition(FinderKeys.Target(folderIcon)?.menuPoint == nil)
+        print("PASS  Finder context anchor survives IPC and excludes selected folder icons")
         var desktopCut = cut
         precondition(desktopCut.confirmedCount(on: board) == count)
         precondition(FinderKeys.route(kVK_ANSI_V, flags: .maskCommand, files: true, cut: true) == .move)
@@ -787,7 +787,7 @@ enum AutoQuitTests {
         print("PASS  Finder rename uses exact context selection, file URLs, and native single/batch command")
     }
 
-    static func checkDesktopPaste() throws {
+    static func checkDirectPaste() throws {
         let fm = FileManager.default
         let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let dest = dir.appendingPathComponent("Target", isDirectory: true)
@@ -805,13 +805,32 @@ enum AutoQuitTests {
         board.clearContents()
         precondition(board.writeObjects([a as NSURL, b as NSURL]))
         let count = board.changeCount
-        precondition(DesktopPaste.files(on: board, count: count)?.map(\.path) == [a.path, b.path])
+        precondition(FinderDirectPaste.files(on: board, count: count)?.map(\.path) == [a.path, b.path])
         board.clearContents()
         board.setString("other", forType: .string)
-        precondition(DesktopPaste.files(on: board, count: count) == nil)
-        precondition(DesktopPaste.files(on: board, count: board.changeCount) == nil)
-        func plan(_ files: [URL], move: Bool = false) -> DesktopPaste {
-            DesktopPaste(files: files, destination: dest, move: move, pid: getpid())
+        precondition(FinderDirectPaste.files(on: board, count: count) == nil)
+        precondition(FinderDirectPaste.files(on: board, count: board.changeCount) == nil)
+        let now = ProcessInfo.processInfo.systemUptime
+        let window = AXUIElementCreateApplication(getpid())
+        let desktopView = FinderMove.FileView(element: window, desktop: true)
+        let anchor = CGPoint(x: -400, y: 320)
+        let request = FolderRequest(purpose: .finderPaste, folders: [dest], menuUptime: now, menuPoint: anchor)
+        let data = try PropertyListEncoder().encode(request)
+        let decoded = try PropertyListDecoder().decode(FolderRequest.self, from: data)
+        let target = FinderKeys.Target(decoded)!
+        precondition(target.menuPoint == anchor)
+        precondition(target.needsDirectPaste(focused: desktopView, menuWindow: window))
+        precondition(target.needsDirectPaste(focused: desktopView, menuWindow: nil))
+        precondition(target.needsDirectPaste(focused: nil, menuWindow: window))
+        let desktop = FinderMove.destination(identifier: "Desktop", document: nil)!
+        let desktopTarget = FinderKeys.Target(.init(purpose: .finderPaste, folders: [desktop], menuUptime: now))!
+        precondition(!desktopTarget.needsDirectPaste(focused: desktopView, menuWindow: nil))
+        var folderIcon = decoded
+        folderIcon.selection = [dest]
+        precondition(!FinderKeys.Target(folderIcon)!.needsDirectPaste(focused: desktopView, menuWindow: nil))
+        print("PASS  menu paste from desktop targets the background folder without changing focus")
+        func plan(_ files: [URL], move: Bool = false) -> FinderDirectPaste {
+            FinderDirectPaste(files: files, destination: dest, move: move, pid: getpid())
         }
         for move in [false, true] {
             let transfer = plan([a, b], move: move)
@@ -833,7 +852,9 @@ enum AutoQuitTests {
         precondition(!plan([a, b]).canAddressDirectly())
         precondition(!plan([conflict]).canAddressDirectly())
         precondition(!plan([a], move: true).canAddressDirectly())
-        print("PASS  direct Finder desktop copy and move preserve file lists, reject collisions and stale pasteboards")
+        precondition(!FinderDirectPaste(files: [a], destination: a, move: false, pid: getpid()).canAddressDirectly())
+        precondition(!FinderDirectPaste(files: [a], destination: URL(fileURLWithPath: "/"), move: true, pid: getpid()).canAddressDirectly())
+        print("PASS  direct Finder copy and move preserve file lists, reject collisions and stale pasteboards")
     }
 
     static func checkRemovals() throws {
