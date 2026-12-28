@@ -7,7 +7,8 @@ struct FinderRename {
     typealias Descriptor = NSAppleEventDescriptor
     let urls: [URL]
     let time: TimeInterval
-    let pid: pid_t
+    private let ae: FinderEvents
+    private let placement: FinderIconPlacement?
     private let created: Bool
 
     init?(_ request: FolderRequest, pid: pid_t) {
@@ -29,7 +30,9 @@ struct FinderRename {
         }
         urls = items
         self.time = time
-        self.pid = pid
+        ae = FinderEvents(pid: pid)
+        placement = created ? FinderIconPlacement(folder: items[0].deletingLastPathComponent(),
+                                                   point: request.menuPoint, time: time, pid: pid) : nil
     }
 
     func matches(_ selection: Descriptor) -> Bool {
@@ -40,34 +43,6 @@ struct FinderRename {
                   paths.remove(url.path) != nil else { return false }
         }
         return paths.isEmpty
-    }
-
-    private func event(_ suite: AEEventClass, _ command: AEEventID) -> Descriptor {
-        Descriptor(eventClass: suite, eventID: command, targetDescriptor: Descriptor(processIdentifier: pid),
-                   returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
-    }
-
-    private func specifier(_ type: OSType, form: OSType, key: Descriptor,
-                           container: Descriptor = .null()) throws -> Descriptor {
-        let record = Descriptor.record()
-        record.setDescriptor(Descriptor(typeCode: type), forKeyword: AEKeyword(keyAEDesiredClass))
-        record.setDescriptor(Descriptor(enumCode: form), forKeyword: AEKeyword(keyAEKeyForm))
-        record.setDescriptor(key, forKeyword: AEKeyword(keyAEKeyData))
-        record.setDescriptor(container, forKeyword: AEKeyword(keyAEContainer))
-        guard let result = record.coerce(toDescriptorType: DescType(typeObjectSpecifier))
-        else { throw CocoaError(.fileReadUnknown) }
-        return result
-    }
-
-    private func property(_ code: OSType) throws -> Descriptor {
-        try specifier(cProperty, form: OSType(formPropertyID), key: Descriptor(typeCode: code))
-    }
-
-    func selectionRequest() throws -> Descriptor {
-        let query = event(kAECoreSuite, kAEGetData)
-        query.setParam(try property(pSelection), forKeyword: keyDirectObject)
-        query.setParam(Descriptor(typeCode: typeFileURL), forKeyword: keyAERequestedType)
-        return query
     }
 
     private var createdOnDesktop: Bool {
@@ -82,36 +57,28 @@ struct FinderRename {
         if createdOnDesktop {
             // Finder's select command reveals the file in a separate window.
             // Set selection to the named item of Finder's desktop object instead.
-            let desktop = try property(0x6465736B) // 'desk'
-            let item = try specifier(cObject, form: OSType(formName),
-                                     key: Descriptor(string: urls[0].lastPathComponent), container: desktop)
-            let set = event(kAECoreSuite, kAESetData)
-            set.setParam(try property(pSelection), forKeyword: keyDirectObject)
+            let desktop = try ae.property(0x6465736B) // 'desk'
+            let item = try ae.specifier(cObject, form: OSType(formName),
+                                        key: Descriptor(string: urls[0].lastPathComponent), container: desktop)
+            let set = ae.event(kAECoreSuite, kAESetData)
+            set.setParam(try ae.property(pSelection), forKeyword: keyDirectObject)
             set.setParam(item, forKeyword: keyAEData)
             return set
         }
         let list = Descriptor.list()
         for (index, url) in urls.enumerated() { list.insert(Descriptor(fileURL: url), at: index + 1) }
-        let select = event(kAEMiscStandards, kAESelect)
+        let select = ae.event(kAEMiscStandards, kAESelect)
         select.setParam(list, forKeyword: keyDirectObject)
         return select
     }
 
-    private func send(_ request: Descriptor) throws -> Descriptor {
-        let reply = try request.sendEvent(options: [.waitForReply, .neverInteract], timeout: 0.5)
-        if let code = reply.paramDescriptor(forKeyword: keyErrorNumber)?.int32Value, code != noErr {
-            throw NSError(domain: NSOSStatusErrorDomain, code: Int(code))
-        }
-        return reply
-    }
-
     func selected() throws -> Bool {
-        guard let items = try send(selectionRequest()).paramDescriptor(forKeyword: keyDirectObject)
+        guard let items = try ae.send(ae.selectionRequest()).paramDescriptor(forKeyword: keyDirectObject)
         else { throw CocoaError(.fileReadUnknown) }
         return matches(items)
     }
 
-    func select() throws { _ = try send(selectRequest()) }
+    func select() throws { _ = try ae.send(selectRequest()) }
 
     @MainActor func run(app: NSRunningApplication, root: AXUIElement, valid: () -> Bool) async {
         func active() -> Bool {
@@ -134,7 +101,13 @@ struct FinderRename {
             // Finder can enable Rename while the new icon is still animating.
             // Wait before looking up the command and rechecking the selection.
             let delay = appearanceDelay(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
-            if delay > .zero { try await Task.sleep(for: delay) }
+            let deadline = ContinuousClock.now + delay
+            if let placement, active() {
+                await Task.detached(priority: .userInitiated) {
+                    _ = try? placement.place(urls)
+                }.value
+            }
+            if delay > .zero { try await Task.sleep(until: deadline, clock: .continuous) }
             for _ in 0..<(created ? 14 : 6) {
                 guard active() else { return }
                 if app.isActive, let item = Self.command(in: root),
