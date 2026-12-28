@@ -6,8 +6,8 @@
     <key>CFBundleExecutable</key><string>Winify</string>
     <key>CFBundleName</key><string>Winify</string>
     <key>CFBundleDisplayName</key><string>Winify</string>
-    <key>CFBundleShortVersionString</key><string>0.2.0</string>
-    <key>CFBundleVersion</key><string>74</string>
+    <key>CFBundleShortVersionString</key><string>0.2.1</string>
+    <key>CFBundleVersion</key><string>75</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleIconFile</key><string>Winify</string>
     <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>

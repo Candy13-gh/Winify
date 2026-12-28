@@ -138,7 +138,7 @@ final class FinderModules: ObservableObject {
             try? GrantChannel.respond(path: path, to: plugin) { data in
                 let request = try PropertyListDecoder().decode(FolderRequest.self, from: data)
                 if request.purpose != .reportError {
-                    guard (request.purpose == .create ? create : operations), FullDiskAccess.isGranted()
+                    guard (request.usesNewFileModule ? create : operations), FullDiskAccess.isGranted()
                     else { throw GrantChannel.Failure.peer }
                 }
                 switch request.purpose {
@@ -167,11 +167,39 @@ final class FinderModules: ObservableObject {
                         return self.keys.enqueue(request)
                     }
                     return queued ? FolderRequest.accepted : FolderRequest.declined
+                case .renameCreatedFile:
+                    // This is part of New File, independent of the clipboard session.
+                    let queued = DispatchQueue.main.sync { [weak self] in
+                        self?.editCreatedFile(request) == true
+                    }
+                    return queued ? FolderRequest.accepted : FolderRequest.declined
                 case .create:
                     return try request.reply(allowedRoot: FullDiskAccess.root)
                 }
             }
         }
+    }
+
+    private func editCreatedFile(_ request: FolderRequest) -> Bool {
+        guard running, newFile, canCreate, !removalInProgress,
+              let app = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first,
+              let job = FinderRename(request, pid: app.processIdentifier),
+              FinderMove.uninterrupted(since: job.time) else { return false }
+        guard trusted else {
+            if !FinderMove.isDesktop(request.folders[0]) {
+                NSWorkspace.shared.activateFileViewerSelecting(job.urls)
+            }
+            return true
+        }
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(root, 0.06)
+        Task { @MainActor [weak self] in
+            await job.run(app: app, root: root) {
+                guard let self else { return false }
+                return self.running && self.newFile && self.canCreate && self.trusted && !self.removalInProgress
+            }
+        }
+        return true
     }
 
     @objc private func requested(_ note: Notification) { publish() }

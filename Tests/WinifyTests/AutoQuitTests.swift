@@ -125,7 +125,7 @@ enum AutoQuitTests {
         precondition(FullDiskAccess.probe(probe) == .unavailable(ENOENT))
         print("PASS  macOS 27 system probe, legacy path, missing and invalid probes are inconclusive")
         precondition(FolderRequest(purpose: .create, folders: []).awaitingGrant)
-        for kind in [FolderRequest.Purpose.finderPaste, .finderCopy, .finderCut, .finderRename, .trash, .deleteImmediately, .reportError] {
+        for kind in [FolderRequest.Purpose.finderPaste, .renameCreatedFile, .finderCopy, .finderCut, .finderRename, .trash, .deleteImmediately, .reportError] {
             let request = FolderRequest(purpose: kind, folders: [FileManager.default.temporaryDirectory])
             precondition(!request.awaitingGrant)
             precondition((try? request.reply(allowedRoot: FullDiskAccess.root)) == nil)
@@ -720,6 +720,18 @@ enum AutoQuitTests {
         precondition(job([]) == nil && job([a, a]) == nil && job([a], time: nil) == nil)
         precondition(job([URL(fileURLWithPath: "/")]) == nil && job([URL(string: "https://example.org/")!]) == nil)
         let one = job([a])!, both = job([b, a])!
+        var created = FolderRequest(purpose: .renameCreatedFile, folders: [a.deletingLastPathComponent()],
+                                    selection: [a], menuUptime: 1)
+        precondition(created.usesNewFileModule && !created.awaitingGrant && created.sessionName == nil)
+        precondition(!FolderRequest(purpose: .finderRename, folders: []).usesNewFileModule)
+        precondition(FinderRename(created, pid: getpid())?.urls == [a])
+        created.selection = [a, b]
+        precondition(FinderRename(created, pid: getpid()) == nil)
+        for folders in [[b], []] {
+            let invalid = FolderRequest(purpose: .renameCreatedFile, folders: folders, selection: [a], menuUptime: 1)
+            precondition(FinderRename(invalid, pid: getpid()) == nil)
+        }
+        precondition(!FinderMove.uninterrupted(since: ProcessInfo.processInfo.systemUptime - 3))
         let query = try both.selectionRequest()
         precondition(query.eventID == kAEGetData && query.paramDescriptor(forKeyword: keyAERequestedType)?.typeCodeValue == typeFileURL)
         let select = both.selectRequest()
@@ -862,7 +874,17 @@ enum AutoQuitTests {
             precondition(previous == original && (type.usesTemplate ? bytes.starts(with: [80, 75, 3, 4]) : bytes.isEmpty))
             precondition(next.deletingPathExtension().lastPathComponent.hasSuffix(" (2)"))
             precondition(next.pathExtension == type.suffix)
+            let request = FolderRequest(purpose: .renameCreatedFile, folders: [dir],
+                                        selection: [next], menuUptime: ProcessInfo.processInfo.systemUptime)
+            let decoded = try PropertyListDecoder().decode(FolderRequest.self, from: PropertyListEncoder().encode(request))
+            let rename = FinderRename(decoded, pid: getpid())!
+            let selection = rename.selectRequest().paramDescriptor(forKeyword: keyDirectObject)!
+            precondition(rename.matches(selection) && selection.atIndex(1)?.fileURLValue?.path == next.path)
+            let wrong = NSAppleEventDescriptor.list()
+            wrong.insert(NSAppleEventDescriptor(fileURL: first), at: 1)
+            precondition(!rename.matches(wrong))
         }
+        print("PASS  automatic rename targets only the new collision-numbered file, without a clipboard session")
         print("PASS  empty TXT, Markdown, CSV and Office templates, no overwriting and automatic numbering")
     }
 

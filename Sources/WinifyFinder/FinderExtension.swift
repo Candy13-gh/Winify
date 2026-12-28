@@ -101,14 +101,17 @@ final class WinifyFinder: FIFinderSync {
               let folder = finder.targetedURL(), folder.isFileURL else { return }
         let type = types[sender.tag - 1]
         guard type.title == sender.title else { return }
+        let time = ProcessInfo.processInfo.systemUptime
         Task { @MainActor in
             do {
                 let grant = try await FolderAccess.grants([folder])
                 guard self.settings.withLock({ $0.types.contains(type) }) else { return }
                 let file = try withExtendedLifetime(grant) { try type.create(in: folder) }
-                if folder.lastPathComponent != "Desktop" {
-                    NSWorkspace.shared.activateFileViewerSelecting([file])
-                }
+                // Pass the path actually created, including any collision suffix.
+                // Editing is optional: the file already exists even if focus changed.
+                let request = FolderRequest(purpose: .renameCreatedFile, folders: [folder],
+                                            selection: [file], menuUptime: time)
+                try? await FolderAccess.requestCommand(request)
             } catch { await FolderAccess.report(error, title: "无法新建文件") }
         }
     }

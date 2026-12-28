@@ -137,7 +137,7 @@ enum GrantChannel {
 }
 
 struct FolderRequest: Codable {
-    enum Purpose: String, Codable { case create, finderCopy, finderCut, finderPaste, finderRename, trash, deleteImmediately, reportError }
+    enum Purpose: String, Codable { case create, renameCreatedFile, finderCopy, finderCut, finderPaste, finderRename, trash, deleteImmediately, reportError }
     let purpose: Purpose
     let folders: [URL]
     var pasteboardCount: Int? = nil
@@ -150,6 +150,7 @@ struct FolderRequest: Codable {
         let title: String
         let detail: String
     }
+    var usesNewFileModule: Bool { purpose == .create || purpose == .renameCreatedFile }
     var awaitingGrant: Bool { purpose == .create }
     static let accepted = Data([1])
     static let declined = Data([0])

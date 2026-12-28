@@ -8,14 +8,25 @@ struct FinderRename {
     let urls: [URL]
     let time: TimeInterval
     let pid: pid_t
+    private let created: Bool
 
     init?(_ request: FolderRequest, pid: pid_t) {
-        guard request.purpose == .finderRename, request.folders.isEmpty,
-              let time = request.menuUptime, time.isFinite,
+        guard let time = request.menuUptime, time.isFinite,
               let items = request.selection, !items.isEmpty,
               items.allSatisfy({ $0.isFileURL && $0.host?.isEmpty != false && $0.pathComponents.count > 1 &&
                   !$0.pathComponents.contains("..") && !$0.pathComponents.contains(".") }),
               Set(items.map(\.path)).count == items.count else { return nil }
+        switch request.purpose {
+        case .finderRename:
+            guard request.folders.isEmpty else { return nil }
+            created = false
+        case .renameCreatedFile:
+            guard items.count == 1, request.folders.count == 1,
+                  FinderMove.matchesDestination(items[0].deletingLastPathComponent(), folder: request.folders[0])
+            else { return nil }
+            created = true
+        default: return nil
+        }
         urls = items
         self.time = time
         self.pid = pid
@@ -84,13 +95,17 @@ struct FinderRename {
         try? await Task.sleep(nanoseconds: 55_000_000)
         guard active() else { return }
         do {
-            let matched = try await Task.detached(priority: .userInitiated) { try selected() }.value
+            // A new file may not be in Finder's view yet. Select it directly,
+            // then wait for Finder to confirm the selection before editing.
+            let matched = created ? false : try await Task.detached(priority: .userInitiated) {
+                try selected()
+            }.value
             guard active() else { return }
             if !app.isActive { app.activate(options: [.activateIgnoringOtherApps]) }
             if !matched {
                 try await Task.detached(priority: .userInitiated) { try select() }.value
             }
-            for _ in 0..<6 {
+            for _ in 0..<(created ? 14 : 6) {
                 guard active() else { return }
                 if app.isActive, let item = Self.command(in: root),
                    try await Task.detached(priority: .userInitiated, operation: { try selected() }).value {
@@ -102,13 +117,13 @@ struct FinderRename {
                 try? await Task.sleep(nanoseconds: 35_000_000)
             }
         } catch {
-            guard valid() else { return }
+            guard valid(), !created else { return }
             if (error as NSError).code == Int(errAEEventNotPermitted) {
                 FinderNotice.show("无法重命名", "请在「隐私与安全性 → 自动化」中允许 Winify 控制访达。")
                 return
             }
         }
-        if active() { FinderNotice.show("无法重命名", "请检查访达中的选中项目是否可以重命名。") }
+        if !created && active() { FinderNotice.show("无法重命名", "请检查访达中的选中项目是否可以重命名。") }
     }
 
     static func isRename(identifier: String?, title: String?) -> Bool {
