@@ -206,8 +206,20 @@ final class FinderKeys {
 
     // Called on the main queue after the extension and session were verified.
     func enqueue(_ request: FolderRequest) -> Bool {
-        guard let session, session == request.sessionName, !pasting,
-              let count = request.pasteboardCount, count == NSPasteboard.general.changeCount else { return false }
+        guard let session, session == request.sessionName, !pasting else { return false }
+        if request.purpose == .finderRename {
+            guard pending == nil, let app, let root, let job = FinderRename(request, pid: app.processIdentifier),
+                  FinderMove.uninterrupted(since: job.time) else { return false }
+            ticket &+= 1
+            let token = ticket
+            Task { @MainActor [weak self] in
+                await job.run(app: app, root: root) {
+                    self?.ticket == token && self?.session == session
+                }
+            }
+            return true
+        }
+        guard let count = request.pasteboardCount, count == NSPasteboard.general.changeCount else { return false }
         switch request.purpose {
         case .finderCopy, .finderCut:
             guard var capture = Capture.menu(request, before: count) else { return false }

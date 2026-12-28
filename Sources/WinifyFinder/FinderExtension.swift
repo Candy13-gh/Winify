@@ -88,6 +88,7 @@ final class WinifyFinder: FIFinderSync {
             _ = add("剪切", "scissors", #selector(cutFiles(_:)), in: menu)
             _ = add("复制", "doc.on.doc", #selector(copyFiles(_:)), in: menu)
             if folder { addPaste(#selector(pasteIntoFolder(_:))) }
+            _ = add("重命名", "pencil", #selector(renameFiles(_:)), in: menu)
             _ = add("删除", "trash", #selector(removeFiles(_:)), in: menu)
         }
         return menu.items.isEmpty ? nil : menu
@@ -125,6 +126,18 @@ final class WinifyFinder: FIFinderSync {
         Task {
             do { try await FolderAccess.requestCommand(request) }
             catch { await FolderAccess.report(error, title: cutting ? "无法剪切" : "无法复制") }
+        }
+    }
+
+    @objc private func renameFiles(_ sender: Any?) {
+        let value = settings.withLock { $0 }
+        guard value.clipboard, let session = value.operationSession,
+              let urls = finder.selectedItemURLs(), !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return }
+        let request = FolderRequest(purpose: .finderRename, folders: [], selection: urls,
+                                    sessionName: session, menuUptime: ProcessInfo.processInfo.systemUptime)
+        Task {
+            do { try await FolderAccess.requestCommand(request) }
+            catch { await FolderAccess.report(error, title: "无法重命名") }
         }
     }
 

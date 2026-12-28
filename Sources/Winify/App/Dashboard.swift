@@ -86,7 +86,7 @@ enum ModuleID: String, CaseIterable, Identifiable {
         switch self {
         case .autoQuit: return "关闭最后一个窗口后退出应用"
         case .newFile: return "在访达或桌面右键新建文件"
-        case .clipboard: return "剪切、复制、粘贴和删除文件"
+        case .clipboard: return "剪切、复制、粘贴、重命名和删除文件"
         case .refresh: return "在访达或桌面右键刷新当前目录"
         case .maximize: return "点击绿灯最大化或还原窗口"
         case .mouse: return "调整滚轮方向、速度和组合键"

@@ -160,7 +160,7 @@ final class FinderModules: ObservableObject {
                         return true
                     }
                     return queued ? FolderRequest.accepted : FolderRequest.declined
-                case .finderCopy, .finderCut, .finderPaste:
+                case .finderCopy, .finderCut, .finderPaste, .finderRename:
                     guard let name = request.sessionName else { return FolderRequest.declined }
                     let queued = DispatchQueue.main.sync { [weak self] in
                         guard let self, self.acceptsOperation(name), !self.removalInProgress else { return false }

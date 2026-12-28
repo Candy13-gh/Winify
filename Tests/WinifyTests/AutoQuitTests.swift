@@ -125,7 +125,7 @@ enum AutoQuitTests {
         precondition(FullDiskAccess.probe(probe) == .unavailable(ENOENT))
         print("PASS  macOS 27 system probe, legacy path, missing and invalid probes are inconclusive")
         precondition(FolderRequest(purpose: .create, folders: []).awaitingGrant)
-        for kind in [FolderRequest.Purpose.finderPaste, .finderCopy, .finderCut, .trash, .deleteImmediately, .reportError] {
+        for kind in [FolderRequest.Purpose.finderPaste, .finderCopy, .finderCut, .finderRename, .trash, .deleteImmediately, .reportError] {
             let request = FolderRequest(purpose: kind, folders: [FileManager.default.temporaryDirectory])
             precondition(!request.awaitingGrant)
             precondition((try? request.reply(allowedRoot: FullDiskAccess.root)) == nil)
@@ -179,6 +179,7 @@ enum AutoQuitTests {
         precondition(finder.settings.message == "off")
         try checkNewFiles()
         try checkDesktopPaste()
+        try checkRename()
         try checkRemovals()
         print("PASS  module catalog, enable, disable, persistence")
 
@@ -588,7 +589,7 @@ enum AutoQuitTests {
         board.clearContents()
         precondition(background().items.map(\.title) == ["新建文件", "刷新"])
         precondition(WinifyFinder.menu(.init(clipboard: true), background: true, target: target, board: board) == nil)
-        precondition(selection(folder: true).items.map(\.title) == ["剪切", "复制", "删除"])
+        precondition(selection(folder: true).items.map(\.title) == ["剪切", "复制", "重命名", "删除"])
         board.setData(Data([1]), forType: .init("org.example.unsupported"))
         precondition(background().item(withTitle: "粘贴") == nil)
         board.setString("hello", forType: .string)
@@ -677,9 +678,11 @@ enum AutoQuitTests {
         precondition(sub.items.map(\.title) == settings.types.map(\.title))
         precondition(sub.items.map(\.tag) == [1, 2, 3, 4, 5])
         let items = selection(folder: false)
-        precondition(items.items.map(\.title) == ["剪切", "复制", "删除"])
+        precondition(items.items.map(\.title) == ["剪切", "复制", "重命名", "删除"])
         let folder = selection(folder: true)
-        precondition(folder.items.map(\.title) == ["剪切", "复制", "粘贴", "删除"])
+        precondition(folder.items.map(\.title) == ["剪切", "复制", "粘贴", "重命名", "删除"])
+        precondition(items.items[2].action == NSSelectorFromString("renameFiles:"))
+        precondition(folder.items[3].action == items.items[2].action && items.items[2].image != nil)
         precondition(folder.items[2].tag == count && folder.items[2].action != menu.items[1].action)
         precondition(!items.items.contains(where: \.isAlternate) && !folder.items.contains(where: \.isAlternate))
         precondition(FinderKeys.matchesSelection(urls.reversed(), on: board))
@@ -706,6 +709,30 @@ enum AutoQuitTests {
         precondition(WinifyFinder.menu(.init(), background: true, target: target) == nil)
         precondition(WinifyFinder.menu(.init(refresh: true), background: false, target: target) == nil)
         precondition(!FolderAccess.fullDiskAccess)
+    }
+
+    static func checkRename() throws {
+        let a = URL(fileURLWithPath: "/tmp/A #中文.txt", isDirectory: false)
+        let b = URL(fileURLWithPath: "/tmp/B", isDirectory: true)
+        func job(_ urls: [URL], time: TimeInterval? = 1) -> FinderRename? {
+            FinderRename(.init(purpose: .finderRename, folders: [], selection: urls, menuUptime: time), pid: getpid())
+        }
+        precondition(job([]) == nil && job([a, a]) == nil && job([a], time: nil) == nil)
+        precondition(job([URL(fileURLWithPath: "/")]) == nil && job([URL(string: "https://example.org/")!]) == nil)
+        let one = job([a])!, both = job([b, a])!
+        let query = try both.selectionRequest()
+        precondition(query.eventID == kAEGetData && query.paramDescriptor(forKeyword: keyAERequestedType)?.typeCodeValue == typeFileURL)
+        let select = both.selectRequest()
+        precondition(select.eventID == kAESelect)
+        let items = select.paramDescriptor(forKeyword: keyDirectObject)!
+        precondition(both.matches(items) && job([a, b])!.matches(items) && !one.matches(items))
+        let wrong = job([b])!.selectRequest().paramDescriptor(forKeyword: keyDirectObject)!
+        precondition(!one.matches(wrong) && !both.matches(wrong))
+        precondition(FinderRename.isRename(identifier: "cmdRename:", title: nil))
+        precondition(FinderRename.isRename(identifier: nil, title: "给2个项目重新命名…"))
+        precondition(!FinderRename.isRename(identifier: "cmdTrash:", title: "Rename"))
+        precondition(!FinderRename.isRename(identifier: nil, title: "撤销重新命名"))
+        print("PASS  Finder rename uses exact context selection, file URLs, and native single/batch command")
     }
 
     static func checkDesktopPaste() throws {
