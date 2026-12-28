@@ -180,7 +180,6 @@ enum AutoQuitTests {
         try checkNewFiles()
         try checkDesktopPaste()
         try checkRename()
-        checkIconPlacement()
         try checkRemovals()
         print("PASS  module catalog, enable, disable, persistence")
 
@@ -656,12 +655,12 @@ enum AutoQuitTests {
         }
         let anchor = CGPoint(x: -400, y: 320)
         let request = FolderRequest(purpose: .finderPaste, folders: [desktop], pasteboardCount: count,
-                                    menuUptime: 1, menuPoint: anchor)
+                                    menuUptime: 1, desktopPoint: anchor)
         let decoded = try PropertyListDecoder().decode(FolderRequest.self, from: PropertyListEncoder().encode(request))
-        precondition(FinderKeys.Target(decoded)?.menuPoint == anchor)
+        precondition(FinderKeys.Target(decoded)?.desktopPoint == anchor)
         var folderIcon = decoded
         folderIcon.selection = [desktop]
-        precondition(FinderKeys.Target(folderIcon)?.menuPoint == nil)
+        precondition(FinderKeys.Target(folderIcon)?.desktopPoint == nil)
         print("PASS  Finder desktop anchor survives IPC, excludes icons, window contents and controls")
         var desktopCut = cut
         precondition(desktopCut.confirmedCount(on: board) == count)
@@ -733,7 +732,7 @@ enum AutoQuitTests {
             precondition(FinderRename(invalid, pid: getpid()) == nil)
         }
         precondition(!FinderMove.uninterrupted(since: ProcessInfo.processInfo.systemUptime - 3))
-        let query = try FinderEvents(pid: getpid()).selectionRequest()
+        let query = try both.selectionRequest()
         precondition(query.eventID == kAEGetData && query.paramDescriptor(forKeyword: keyAERequestedType)?.typeCodeValue == typeFileURL)
         let select = try both.selectRequest()
         precondition(select.eventID == kAESelect)
@@ -775,38 +774,6 @@ enum AutoQuitTests {
         precondition(!FinderRename.isRename(identifier: "cmdTrash:", title: "Rename"))
         precondition(!FinderRename.isRename(identifier: nil, title: "撤销重新命名"))
         print("PASS  Finder rename uses exact context selection, file URLs, and native single/batch command")
-    }
-
-    static func checkIconPlacement() {
-        let frame = CGRect(x: 0, y: 0, width: 665, height: 430)
-        let click = CGPoint(x: 505, y: 262)
-        let cell = CGPoint(x: 514, y: 270)
-        let empty = FinderIconGrid(visible: frame, size: 64, occupied: [])
-        precondition(empty.destinations(near: click, count: 1) == [cell])
-        precondition(empty.destinations(near: CGPoint(x: -1, y: 0), count: 1).isEmpty)
-        precondition(empty.destinations(near: click, count: 33).isEmpty)
-        let grid = FinderIconGrid(visible: frame, size: 64, occupied: [cell])
-        let batch = grid.destinations(near: click, count: 3)
-        precondition(batch.count == 3 && !batch.contains(cell))
-        precondition(Set(batch.map { [$0.x, $0.y] }).count == 3)
-        let scrolled = FinderIconGrid(visible: frame.offsetBy(dx: 0, dy: 200), size: 64,
-                                      occupied: [CGPoint(x: 70, y: 46), CGPoint(x: 190, y: 46)])
-        precondition(scrolled.destinations(near: CGPoint(x: 298, y: 249), count: 1) == [CGPoint(x: 310, y: 270)])
-        let full = FinderIconGrid(visible: CGRect(x: 0, y: 0, width: 112, height: 112),
-                                  size: 64, occupied: [CGPoint(x: 66, y: 46)])
-        precondition(full.destinations(near: CGPoint(x: 49, y: 24), count: 1).isEmpty)
-        let folder = URL(fileURLWithPath: "/tmp/Icons", isDirectory: true)
-        let desktop = FinderMove.destination(identifier: "Desktop", document: nil)!
-        func placement(_ folder: URL, _ point: CGPoint?) -> FinderIconPlacement? {
-            FinderIconPlacement(folder: folder, point: point, time: 1, pid: getpid())
-        }
-        precondition(placement(desktop, click) == nil && placement(folder, nil) == nil)
-        let old = folder.appendingPathComponent("A.txt")
-        let new = folder.appendingPathComponent("A 副本.txt")
-        let paste = FinderIconPlacement.Paste(placement: placement(folder, click)!, before: [old.path], count: 1)
-        precondition(paste.outputs([new]) && !paste.outputs([old]) && !paste.outputs([old, new]))
-        precondition(!paste.outputs([desktop.appendingPathComponent("A 副本.txt")]))
-        print("PASS  Finder icon grid snaps, avoids occupied cells and only accepts new paste results")
     }
 
     static func checkDesktopPaste() throws {

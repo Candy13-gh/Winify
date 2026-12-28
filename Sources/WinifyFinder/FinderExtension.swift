@@ -6,7 +6,7 @@ import os
 final class WinifyFinder: FIFinderSync {
     private let finder = FIFinderSyncController.default()
     private let settings = OSAllocatedUnfairLock(initialState: FinderSettings())
-    private let menuPoint = OSAllocatedUnfairLock<CGPoint?>(initialState: nil)
+    private let desktopPoint = OSAllocatedUnfairLock<CGPoint?>(initialState: nil)
     private let center = DistributedNotificationCenter.default()
 
     override init() {
@@ -30,14 +30,14 @@ final class WinifyFinder: FIFinderSync {
 
     override func menu(for kind: FIMenuKind) -> NSMenu? {
         let value = settings.withLock { $0 }
-        menuPoint.withLock { $0 = nil }
+        desktopPoint.withLock { $0 = nil }
         guard value.active else { return nil }
         if kind == .contextualMenuForContainer {
             guard let folder = finder.targetedURL(), folder.isFileURL else { return nil }
-            if value.clipboard || !value.types.isEmpty {
+            if value.clipboard && folder.lastPathComponent == "Desktop" {
                 // Save the invocation point, not the position over the menu item.
                 let point = CGEvent(source: nil)?.location
-                menuPoint.withLock { $0 = point }
+                desktopPoint.withLock { $0 = point }
             }
             return Self.menu(value, background: true, target: self)
         }
@@ -102,10 +102,6 @@ final class WinifyFinder: FIFinderSync {
         let type = types[sender.tag - 1]
         guard type.title == sender.title else { return }
         let time = ProcessInfo.processInfo.systemUptime
-        let point = menuPoint.withLock { point in
-            defer { point = nil }
-            return point
-        }
         Task { @MainActor in
             do {
                 let grant = try await FolderAccess.grants([folder])
@@ -114,7 +110,7 @@ final class WinifyFinder: FIFinderSync {
                 // Pass the path actually created, including any collision suffix.
                 // Editing is optional: the file already exists even if focus changed.
                 let request = FolderRequest(purpose: .renameCreatedFile, folders: [folder],
-                                            selection: [file], menuUptime: time, menuPoint: point)
+                                            selection: [file], menuUptime: time)
                 try? await FolderAccess.requestCommand(request)
             } catch { await FolderAccess.report(error, title: "无法新建文件") }
         }
@@ -174,13 +170,13 @@ final class WinifyFinder: FIFinderSync {
     private func paste(_ folder: URL, selected: Bool, count: Int) {
         let value = settings.withLock { $0 }
         guard value.clipboard, let session = value.operationSession else { return }
-        let point = menuPoint.withLock { point in
+        let point = desktopPoint.withLock { point in
             defer { point = nil }
             return selected ? nil : point
         }
         let request = FolderRequest(purpose: .finderPaste, folders: [folder], pasteboardCount: count,
                                     selection: selected ? [folder] : nil, sessionName: session,
-                                    menuUptime: ProcessInfo.processInfo.systemUptime, menuPoint: point)
+                                    menuUptime: ProcessInfo.processInfo.systemUptime, desktopPoint: point)
         Task {
             do { try await FolderAccess.requestCommand(request) }
             catch { await FolderAccess.report(error, title: "无法粘贴") }

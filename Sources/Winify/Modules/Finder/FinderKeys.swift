@@ -190,8 +190,7 @@ final class FinderKeys {
         let folder: URL
         let selected: Bool
         var menuUptime: TimeInterval
-        var menuPoint: CGPoint?
-        var iconPaste: FinderIconPlacement.Paste?
+        var desktopPoint: CGPoint?
         var isDesktopBackground: Bool { !selected && FinderMove.isDesktop(folder) }
 
         init?(_ request: FolderRequest) {
@@ -201,7 +200,7 @@ final class FinderKeys {
             self.folder = folder
             menuUptime = time
             selected = request.selection != nil
-            menuPoint = selected ? nil : request.menuPoint
+            desktopPoint = selected ? nil : request.desktopPoint
         }
     }
 
@@ -249,23 +248,8 @@ final class FinderKeys {
     private func beginPaste(count: Int, target: Target?, keyboardView: FinderMove.FileView? = nil) {
         ticket &+= 1
         pasting = true
-        let action = Self.pasteCommand(count: count, cutCount: cutCount)
-        let token = ticket
-        guard var target, let app,
-              let icons = FinderIconPlacement(folder: target.folder, point: target.menuPoint,
-                                              time: target.menuUptime, pid: app.processIdentifier),
-              let files = DesktopPaste.files(on: .general, count: count) else {
-            request(action, count: count, target: target, token: token, keyboardView: keyboardView)
-            return
-        }
-        let total = files.count
-        Task { @MainActor [weak self] in
-            target.iconPaste = await Task.detached(priority: .userInitiated) {
-                icons.preparePaste(count: total)
-            }.value
-            guard let self, self.ticket == token else { return }
-            self.request(action, count: count, target: target, token: token)
-        }
+        request(Self.pasteCommand(count: count, cutCount: cutCount), count: count, target: target,
+                token: ticket, keyboardView: keyboardView)
     }
 
     @MainActor private func pasteToDesktop(_ paste: DesktopPaste, target: Target, count: Int, token: Int) async {
@@ -338,11 +322,11 @@ final class FinderKeys {
                 // The source window can stay focused when right-clicking the desktop.
                 // Recheck focus on the next turn, never replay a sent move.
                 if attempt == 1, desktopPaste, var target, !view.desktop,
-                   let point = target.menuPoint, NSPasteboard.general.changeCount == count,
+                   let point = target.desktopPoint, NSPasteboard.general.changeCount == count,
                    FinderMove.focusDesktop(at: point, finder: app, since: target.menuUptime, marker: self.marker) {
                     // The focus click itself is a leftMouseDown. Re-arm the
                     // interruption check, consume the point and recheck focus.
-                    target.menuPoint = nil
+                    target.desktopPoint = nil
                     target.menuUptime = ProcessInfo.processInfo.systemUptime
                     self.log.notice("Requested Finder desktop focus")
                     return self.request(action, count: count, target: target, token: token, attempt: attempt + 1)
@@ -378,9 +362,6 @@ final class FinderKeys {
                 }
                 self.cutCount = nil
                 self.pasting = false
-                if let icons = target?.iconPaste {
-                    Task.detached(priority: .userInitiated) { await icons.finish() }
-                }
             }
         }
     }
