@@ -191,8 +191,8 @@ private final class SwitchTap {
             let result = shortcuts.route(type, code: code, flags: event.flags, time: event.timestamp,
                                          repeated: type == .keyDown && event.getIntegerValueField(.keyboardEventAutorepeat) != 0,
                                          enabled: actions)
-            if let action = result.action {
-                DispatchQueue.main.async { [weak inputs] in inputs?.perform(action) }
+            if result.action != nil || result.restoreStep {
+                DispatchQueue.main.async { [weak inputs] in inputs?.perform(result) }
             }
             if result.consume { return true }
         }

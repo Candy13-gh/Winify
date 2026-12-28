@@ -56,6 +56,7 @@ struct InputHistory {
 // enabled list afresh so a removed layout is never re-enabled by a shortcut.
 final class InputSources {
     private var history = InputHistory()
+    private var lastStep: (from: String, to: String, history: InputHistory)?
     private var observer: NSObjectProtocol?
 
     init() {
@@ -85,7 +86,9 @@ final class InputSources {
            let current = Self.describe(source) { history.remember(current) }
     }
 
-    func perform(_ action: InputShortcut) {
+    func perform(_ result: InputShortcuts.Result) {
+        let step = lastStep
+        lastStep = nil
         guard let source = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
               let current = Self.describe(source),
               let list = TISCreateInputSourceList(nil, false)?.takeRetainedValue() else { return }
@@ -99,9 +102,19 @@ final class InputSources {
             byID[entry.id] = item
         }
         guard byID[current.id] != nil else { return }
+        if result.restoreStep {
+            // Never overwrite an intervening system or manual source change.
+            guard let step, current.id == step.to, let previous = byID[step.from],
+                  TISSelectInputSource(previous) == noErr else { return }
+            history = step.history
+            return
+        }
+        guard let action = result.action else { return }
         history.remember(current)
         guard let id = history.target(action, from: current, in: sources),
-              let target = byID[id] else { return }
-        TISSelectInputSource(target)
+              let target = byID[id], TISSelectInputSource(target) == noErr else { return }
+        if action == .sameLanguage || action == .nextLanguage {
+            lastStep = (current.id, id, history)
+        }
     }
 }

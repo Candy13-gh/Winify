@@ -50,8 +50,10 @@ extension AutoQuitTests {
         var keys = InputShortcuts()
         var enabled = Set(InputShortcut.allCases)
         func send(_ code: Int, _ flags: CGEventFlags, _ type: CGEventType = .flagsChanged,
-                  time: UInt64 = 10, repeated: Bool = false) -> (InputShortcut?, Bool) {
-            keys.route(type, code: code, flags: flags, time: time, repeated: repeated, enabled: enabled)
+                  time: UInt64 = 10, repeated: Bool = false, restore: Bool = false) -> (InputShortcut?, Bool) {
+            let result = keys.route(type, code: code, flags: flags, time: time, repeated: repeated, enabled: enabled)
+            precondition(result.restoreStep == restore)
+            return (result.action, result.consume)
         }
         func press(_ code: Int, _ flags: CGEventFlags) {
             precondition(send(code, flags) == (nil, false))
@@ -61,14 +63,35 @@ extension AutoQuitTests {
             precondition(send(shift, []) == (.toggleABC, false))
             press(shift, .maskShift)
             precondition(send(shift, [], time: 500_000_000) == (nil, false))
-            press(kVK_RightCommand, .maskCommand)
-            press(shift, [.maskCommand, .maskShift])
-            press(kVK_RightCommand, .maskShift)
-            precondition(send(shift, []) == (.sameLanguage, false))
-            press(shift, .maskShift)
-            press(kVK_Option, [.maskAlternate, .maskShift])
-            press(shift, .maskAlternate)
-            precondition(send(kVK_Option, []) == (.nextLanguage, false))
+            let pairs: [(Int, CGEventFlags, InputShortcut)] = [
+                (kVK_Option, .maskAlternate, .nextLanguage), (kVK_RightOption, .maskAlternate, .nextLanguage),
+                (kVK_Command, .maskCommand, .sameLanguage), (kVK_RightCommand, .maskCommand, .sameLanguage)
+            ]
+            for (code, flag, action) in pairs {
+                let both: CGEventFlags = [flag, .maskShift]
+                press(code, flag)
+                for _ in 0..<4 {
+                    precondition(send(shift, both) == (action, false))
+                    press(shift, flag)
+                }
+                press(code, [])
+                press(shift, .maskShift)
+                precondition(send(code, both) == (action, false))
+                press(code, .maskShift)
+                press(shift, [])
+                // A longer shortcut undoes only the last of two steps.
+                press(code, flag)
+                precondition(send(shift, both) == (action, false))
+                press(shift, flag)
+                precondition(send(shift, both) == (action, false))
+                let third = code == kVK_Command ? kVK_ANSI_4 : kVK_Tab
+                precondition(send(third, both, .keyDown, restore: true) == (nil, false))
+                precondition(send(third, both, .keyUp) == (nil, false))
+                press(shift, flag)
+                press(shift, both)
+                press(shift, flag)
+                press(code, [])
+            }
         }
         press(kVK_Control, .maskControl)
         press(kVK_Shift, [.maskControl, .maskShift])
@@ -79,14 +102,17 @@ extension AutoQuitTests {
             precondition(send(0, .maskShift, event) == (nil, false))
             press(kVK_Shift, [])
         }
-        for (code, flag) in [(kVK_Option, CGEventFlags.maskAlternate), (kVK_Command, .maskCommand)] {
-            press(code, flag)
-            press(kVK_Shift, [flag, .maskShift])
-            precondition(send(kVK_Tab, [flag, .maskShift], .keyDown) == (nil, false))
-            press(kVK_Shift, flag)
-            press(code, [])
-        }
+        // A Tab session already in progress must not switch languages.
+        press(kVK_Option, .maskAlternate)
+        precondition(send(kVK_Tab, .maskAlternate, .keyDown) == (nil, false))
+        press(kVK_Shift, [.maskShift, .maskAlternate])
+        press(kVK_Shift, .maskAlternate)
+        press(kVK_Option, [])
         press(kVK_Command, .maskCommand)
+        for _ in 0..<3 {
+            precondition(send(kVK_Space, .maskCommand, .keyDown) == (.cycleAll, true))
+            precondition(send(kVK_Space, .maskCommand, .keyUp) == (nil, true))
+        }
         precondition(send(kVK_Space, .maskCommand, .keyDown) == (.cycleAll, true))
         precondition(send(kVK_Space, .maskCommand, .keyDown, repeated: true) == (nil, true))
         press(kVK_Command, [])
@@ -103,9 +129,10 @@ extension AutoQuitTests {
         press(kVK_Shift, .maskCommand)
         press(kVK_Command, [])
         press(kVK_RightOption, .maskAlternate)
-        press(kVK_Shift, [.maskShift, .maskAlternate])
+        precondition(send(kVK_Shift, [.maskShift, .maskAlternate]) == (.nextLanguage, false))
         press(kVK_RightOption, .maskShift)
-        precondition(send(kVK_Shift, []) == (.nextLanguage, false))
+        press(kVK_Shift, [])
+        print("PASS  immediate modifier pairs, repeated Shift and Space, no double step and longer shortcuts")
         print("PASS  modifier order, Shift gestures, disabled chords, Tab, mouse and Command-Space routing")
     }
 }
