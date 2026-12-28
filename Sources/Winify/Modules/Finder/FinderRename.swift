@@ -47,23 +47,41 @@ struct FinderRename {
                    returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
     }
 
-    // Request the whole selection as file URLs in one Apple event. No scripts,
-    // clipboard writes or conversion of paths to shell arguments.
-    func selectionRequest() throws -> Descriptor {
-        let property = Descriptor.record()
-        property.setDescriptor(Descriptor(typeCode: cProperty), forKeyword: AEKeyword(keyAEDesiredClass))
-        property.setDescriptor(Descriptor(enumCode: OSType(formPropertyID)), forKeyword: AEKeyword(keyAEKeyForm))
-        property.setDescriptor(Descriptor(typeCode: pSelection), forKeyword: AEKeyword(keyAEKeyData))
-        property.setDescriptor(Descriptor.null(), forKeyword: AEKeyword(keyAEContainer))
-        let query = event(kAECoreSuite, kAEGetData)
-        guard let specifier = property.coerce(toDescriptorType: DescType(typeObjectSpecifier))
+    private func specifier(_ type: OSType, form: OSType, key: Descriptor,
+                           container: Descriptor = .null()) throws -> Descriptor {
+        let record = Descriptor.record()
+        record.setDescriptor(Descriptor(typeCode: type), forKeyword: AEKeyword(keyAEDesiredClass))
+        record.setDescriptor(Descriptor(enumCode: form), forKeyword: AEKeyword(keyAEKeyForm))
+        record.setDescriptor(key, forKeyword: AEKeyword(keyAEKeyData))
+        record.setDescriptor(container, forKeyword: AEKeyword(keyAEContainer))
+        guard let result = record.coerce(toDescriptorType: DescType(typeObjectSpecifier))
         else { throw CocoaError(.fileReadUnknown) }
-        query.setParam(specifier, forKeyword: keyDirectObject)
+        return result
+    }
+
+    private func property(_ code: OSType) throws -> Descriptor {
+        try specifier(cProperty, form: OSType(formPropertyID), key: Descriptor(typeCode: code))
+    }
+
+    func selectionRequest() throws -> Descriptor {
+        let query = event(kAECoreSuite, kAEGetData)
+        query.setParam(try property(pSelection), forKeyword: keyDirectObject)
         query.setParam(Descriptor(typeCode: typeFileURL), forKeyword: keyAERequestedType)
         return query
     }
 
-    func selectRequest() -> Descriptor {
+    func selectRequest() throws -> Descriptor {
+        if created && FinderMove.isDesktop(urls[0].deletingLastPathComponent()) {
+            // Finder's select command reveals the file in a separate window.
+            // Set selection to the named item of Finder's desktop object instead.
+            let desktop = try property(0x6465736B) // 'desk'
+            let item = try specifier(cObject, form: OSType(formName),
+                                     key: Descriptor(string: urls[0].lastPathComponent), container: desktop)
+            let set = event(kAECoreSuite, kAESetData)
+            set.setParam(try property(pSelection), forKeyword: keyDirectObject)
+            set.setParam(item, forKeyword: keyAEData)
+            return set
+        }
         let list = Descriptor.list()
         for (index, url) in urls.enumerated() { list.insert(Descriptor(fileURL: url), at: index + 1) }
         let select = event(kAEMiscStandards, kAESelect)

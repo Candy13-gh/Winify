@@ -734,12 +734,33 @@ enum AutoQuitTests {
         precondition(!FinderMove.uninterrupted(since: ProcessInfo.processInfo.systemUptime - 3))
         let query = try both.selectionRequest()
         precondition(query.eventID == kAEGetData && query.paramDescriptor(forKeyword: keyAERequestedType)?.typeCodeValue == typeFileURL)
-        let select = both.selectRequest()
+        let select = try both.selectRequest()
         precondition(select.eventID == kAESelect)
         let items = select.paramDescriptor(forKeyword: keyDirectObject)!
         precondition(both.matches(items) && job([a, b])!.matches(items) && !one.matches(items))
-        let wrong = job([b])!.selectRequest().paramDescriptor(forKeyword: keyDirectObject)!
+        let wrong = try job([b])!.selectRequest().paramDescriptor(forKeyword: keyDirectObject)!
         precondition(!one.matches(wrong) && !both.matches(wrong))
+        // Inspect the event without creating a file or interacting with the user's desktop.
+        let desktop = FinderMove.destination(identifier: "Desktop", document: nil)!
+        let name = "新建文本文档 (2).txt"
+        func createSelection(in folder: URL) throws -> NSAppleEventDescriptor {
+            let request = FolderRequest(purpose: .renameCreatedFile, folders: [folder],
+                                        selection: [folder.appendingPathComponent(name, isDirectory: false)], menuUptime: 1)
+            return try FinderRename(request, pid: getpid())!.selectRequest()
+        }
+        let set = try createSelection(in: desktop)
+        precondition(set.eventClass == kAECoreSuite && set.eventID == kAESetData)
+        let target = set.paramDescriptor(forKeyword: keyDirectObject)!
+        precondition(target.forKeyword(AEKeyword(keyAEKeyData))?.typeCodeValue == pSelection)
+        let item = set.paramDescriptor(forKeyword: keyAEData)!
+        precondition(item.forKeyword(AEKeyword(keyAEDesiredClass))?.typeCodeValue == cObject)
+        precondition(item.forKeyword(AEKeyword(keyAEKeyForm))?.enumCodeValue == OSType(formName))
+        precondition(item.forKeyword(AEKeyword(keyAEKeyData))?.stringValue == name)
+        let container = item.forKeyword(AEKeyword(keyAEContainer))!
+        precondition(container.forKeyword(AEKeyword(keyAEKeyData))?.typeCodeValue == 0x6465736B)
+        let nested = try createSelection(in: desktop.appendingPathComponent("Desktop", isDirectory: true))
+        precondition(nested.eventID == kAESelect)
+        print("PASS  desktop creation sets Finder selection by name without revealing a folder window")
         precondition(FinderRename.isRename(identifier: "cmdRename:", title: nil))
         precondition(FinderRename.isRename(identifier: nil, title: "给2个项目重新命名…"))
         precondition(!FinderRename.isRename(identifier: "cmdTrash:", title: "Rename"))
@@ -878,7 +899,7 @@ enum AutoQuitTests {
                                         selection: [next], menuUptime: ProcessInfo.processInfo.systemUptime)
             let decoded = try PropertyListDecoder().decode(FolderRequest.self, from: PropertyListEncoder().encode(request))
             let rename = FinderRename(decoded, pid: getpid())!
-            let selection = rename.selectRequest().paramDescriptor(forKeyword: keyDirectObject)!
+            let selection = try rename.selectRequest().paramDescriptor(forKeyword: keyDirectObject)!
             precondition(rename.matches(selection) && selection.atIndex(1)?.fileURLValue?.path == next.path)
             let wrong = NSAppleEventDescriptor.list()
             wrong.insert(NSAppleEventDescriptor(fileURL: first), at: 1)
