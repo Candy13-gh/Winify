@@ -13,11 +13,11 @@ struct DockView: View {
                 }
             }.padding(.horizontal, 4)
             VStack(spacing: 0) {
-                action("macwindow.on.rectangle", "悬停应用图标", "显示窗口列表")
+                action("minus.square", "当前窗口", "最小化")
                 Divider()
-                action("minus.square", "单击图标 · 单窗口", "最小化、恢复或切换")
+                action("macwindow", "后台或已最小化", "切换到该窗口")
                 Divider()
-                action("macwindow", "单击图标 · 多窗口", "显示窗口列表")
+                action("macwindow.on.rectangle", "多个窗口", "显示窗口列表")
             }.padding(.horizontal, 15).panelSurface()
         }
     }

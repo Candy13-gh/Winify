@@ -90,7 +90,7 @@ enum ModuleID: String, CaseIterable, Identifiable {
         case .refresh: return "在访达或桌面右键刷新当前目录"
         case .maximize: return "点击绿灯最大化或还原窗口"
         case .mouse: return "调整滚轮方向、速度和组合键"
-        case .dock: return "悬停查看窗口，点击图标最小化或恢复"
+        case .dock: return "点击应用图标最小化、恢复或选择窗口"
         case .keyboard: return "互换外接非苹果键盘的 Ctrl 和 ⌘"
         case .switcher: return "用 ⌥ Tab 切换窗口，包含最小化窗口"
         case .inputSource: return "轻点 Shift 切换 ABC，组合键切换输入法"

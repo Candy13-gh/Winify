@@ -144,32 +144,6 @@ extension AutoQuitTests {
             point.y = NSScreen.screens[0].frame.maxY - point.y
             return point
         }
-        func previewSingle(minimized: Bool) -> DockWindows {
-            guard let preview = DockWindows.inspect(.current, icon: tile, deadline: .now() + 1, preview: true),
-                  preview.action == .choose, preview.windows.count == 1,
-                  let row = preview.windows.first, row.title == first.title,
-                  row.canClose, row.minimized == minimized else { fatalError("Invalid single-window preview") }
-            return preview
-        }
-        let single = previewSingle(minimized: false)
-        let singlePicker = DockPicker(single)
-        singlePicker.configure(icon: tile, screen: NSScreen.screens[0].visibleFrame)
-        singlePicker.panel.alphaValue = 0
-        singlePicker.panel.orderFrontRegardless()
-        let centerPoint = CGPoint(x: tile.midX, y: tile.midY)
-        precondition(singlePicker.keepsOpen(at: centerPoint, flags: []))
-        precondition(!singlePicker.consumesClick(at: centerPoint, flags: []))
-        singlePicker.dismiss()
-        single.perform(.activate(0))
-        pump()
-        precondition(!first.isMiniaturized)
-        first.miniaturize(nil)
-        pump()
-        let minimizedPreview = previewSingle(minimized: true)
-        minimizedPreview.perform(.activate(0))
-        pump()
-        precondition(!first.isMiniaturized && first.isVisible)
-        print("PASS  hover lists a single window with title, close light and minimized state; row activates, tile still toggles")
         let green = center(.zoomButton)
         func recover(_ point: CGPoint, in rect: CGRect) -> GreenButton? {
             GreenButton.restoredControl(in: root, pid: getpid(), frame: rect, at: point)
@@ -248,7 +222,6 @@ extension AutoQuitTests {
         let content = panel.contentView
         for _ in 0..<3 {
             precondition(picker.keepsOpen(at: tileCenter, flags: []))
-            precondition(picker.consumesClick(at: tileCenter, flags: []))
             precondition(panel.isVisible && panel.contentView === content)
         }
         precondition(!picker.keepsOpen(at: tileCenter, flags: .maskControl))
@@ -465,7 +438,6 @@ extension AutoQuitTests {
         clickClose(live, index: 0)
         precondition(first.isVisible && !second.isVisible && !second.isMiniaturized)
         precondition(live.panel.isVisible && live.visibleIndices == [2])
-        precondition(!live.consumesClick(at: tileCenter, flags: []))
         print("PASS  red light closes the minimized test window and keeps the last row visible")
         clickClose(live, index: 0)
         precondition(!first.isVisible && !live.panel.isVisible)

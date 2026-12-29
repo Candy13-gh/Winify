@@ -86,10 +86,6 @@ final class DockPicker {
         panel.isVisible && !target.app.isTerminated && DockClick.plain(flags) && target.icon.contains(point)
     }
 
-    func consumesClick(at point: CGPoint, flags: CGEventFlags) -> Bool {
-        visibleIndices.count > 1 && keepsOpen(at: point, flags: flags)
-    }
-
     func show(_ completion: @escaping (DockSelection?) -> Void) {
         let screens = NSScreen.screens
         guard let top = screens.first?.frame.maxY else { completion(nil); return }

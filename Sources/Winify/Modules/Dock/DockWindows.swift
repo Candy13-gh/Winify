@@ -47,7 +47,7 @@ struct DockWindows {
     // Resolve by bundle path, never by a localized name or an arbitrary first
     // process. Two sessions of the same app can share one Dock icon.
     static func lookup(dock: pid_t, at point: CGPoint, deadline: DispatchTime,
-                       instances: DockInstances, preview: Bool = false) -> DockTarget? {
+                       instances: DockInstances) -> DockTarget? {
         let owner = AXUIElementCreateApplication(dock)
         AXUIElementSetMessagingTimeout(owner, 0.03)
         var hit: AXUIElement?
@@ -67,8 +67,7 @@ struct DockWindows {
         }) else { return nil }
         let tile = DockInstances.Tile(element: hit, candidates: Set(matches))
         guard let app = instances.resolve(tile) else { return .native(tile) }
-        if let windows = inspect(app, icon: icon, deadline: deadline,
-                                 dockTitle: tileInfo[2] as? String, preview: preview) {
+        if let windows = inspect(app, icon: icon, deadline: deadline, dockTitle: tileInfo[2] as? String) {
             return .windows(windows)
         }
         // Refresh a binding on background activation, even for a hidden app
@@ -114,7 +113,7 @@ struct DockWindows {
     }
 
     static func inspect(_ app: NSRunningApplication, icon: CGRect, deadline: DispatchTime,
-                        dockTitle: String? = nil, preview: Bool = false) -> Self? {
+                        dockTitle: String? = nil) -> Self? {
         let root = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(root, 0.09)
         guard DispatchTime.now() < deadline,
@@ -123,8 +122,7 @@ struct DockWindows {
         var windows = [Window]()
         var fullScreen = false
         var keys = [kAXSubroleAttribute, kAXMinimizedAttribute, "AXFullScreen", kAXModalAttribute]
-        let needsRows = preview || elements.count > 1
-        if needsRows { keys += [kAXTitleAttribute, kAXCloseButtonAttribute] }
+        if elements.count > 1 { keys += [kAXTitleAttribute, kAXCloseButtonAttribute] }
         let isFinder = app.bundleIdentifier == "com.apple.finder"
         if isFinder { keys.append(kAXRoleAttribute) }
         for element in elements {
@@ -140,16 +138,11 @@ struct DockWindows {
             case .window(let value): minimized = value
             }
             fullScreen = fields[2] as? Bool == true
-            let title = needsRows ? fields[4] as? String : nil
-            let canClose = needsRows && CFGetTypeID(fields[5] as CFTypeRef) == AXUIElementGetTypeID()
+            let title = elements.count > 1 ? fields[4] as? String : nil
+            let canClose = elements.count > 1 && CFGetTypeID(fields[5] as CFTypeRef) == AXUIElementGetTypeID()
             windows.append(Window(element: element, title: title ?? "", minimized: minimized, canClose: canClose))
         }
         guard let first = windows.first, DispatchTime.now() < deadline else { return nil }
-        // Selecting a preview row always raises its window. Only a click on
-        // the Dock tile itself can minimize or request a native restore.
-        if preview {
-            return Self(app: app, root: root, icon: icon, windows: windows, action: .choose, dockTitle: dockTitle)
-        }
         var writable = DarwinBoolean(false)
         let single = windows.count == 1
         let front = single && focused(first.element, values: state)
