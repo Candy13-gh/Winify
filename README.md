@@ -1,5 +1,7 @@
 # <img src="Sources/Winify/Assets/Winify.png" width="44" alt=""> Winify
 
+> 苹果在某些操作上有自己的「逻辑」，我们决定不惯着它。
+
 在 Mac 上保留惯用的 Windows 操作。点绿灯最大化，点 Dock 图标最小化，在访达里用 ⌘X 和 ⌘V 移动文件。也可以用 Alt + Tab 在同一应用的不同窗口之间切换。
 
 Winify 是一个用 Swift 编写的 macOS 菜单栏工具。十个模块按需添加，移除模块会保留它的设置。
