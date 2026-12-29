@@ -89,7 +89,9 @@ final class WinifyFinder: FIFinderSync {
             _ = add("复制", "doc.on.doc", #selector(copyFiles(_:)), in: menu)
             if folder { addPaste(#selector(pasteIntoFolder(_:))) }
             _ = add("重命名", "pencil", #selector(renameFiles(_:)), in: menu)
-            _ = add("删除", "trash", #selector(removeFiles(_:)), in: menu)
+            let remove = add("删除", "trash", #selector(removeFiles(_:)), in: menu)
+            // Finder forwards the tag even though the menu lives in another process.
+            remove.tag = Int(ProcessInfo.processInfo.systemUptime * 1000)
         }
         return menu.items.isEmpty ? nil : menu
     }
@@ -144,16 +146,19 @@ final class WinifyFinder: FIFinderSync {
         }
     }
 
-    @objc private func removeFiles(_ sender: Any?) {
-        // Finder may flatten alternate menu items. Use a single command
-        // and sample Shift synchronously before crossing the process boundary.
-        let permanent = NSEvent.modifierFlags.contains(.shift)
+    @objc private func removeFiles(_ sender: NSMenuItem) {
+        // Finder may deliver this callback after the user has released Shift.
+        let invoked = ProcessInfo.processInfo.systemUptime
+        let opened = TimeInterval(sender.tag) / 1000
+        let shift = NSEvent.modifierFlags.contains(.shift)
         let value = settings.withLock { $0 }
         guard value.clipboard, let session = value.operationSession, let items = finder.selectedItemURLs(),
               !items.isEmpty, items.allSatisfy(\.isFileURL) else { return }
         Task { @MainActor in
-            do { try await FolderAccess.requestRemoval(items, permanent: permanent, session: session) }
-            catch { await FolderAccess.report(error, title: permanent ? "无法彻底删除" : "无法移至废纸篓") }
+            do {
+                try await FolderAccess.requestRemoval(items, permanent: shift, session: session,
+                                                      opened: opened, invoked: invoked)
+            } catch { await FolderAccess.report(error, title: "无法删除") }
         }
     }
 

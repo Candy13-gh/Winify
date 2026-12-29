@@ -144,6 +144,7 @@ struct FolderRequest: Codable {
     var selection: [URL]? = nil
     var sessionName: String? = nil
     var menuUptime: TimeInterval? = nil
+    var removalMenuOpened: TimeInterval? = nil
     var menuPoint: CGPoint? = nil
     var failure: OperationFailure? = nil
     struct OperationFailure: Codable {

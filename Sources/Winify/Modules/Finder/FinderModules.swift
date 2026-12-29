@@ -153,9 +153,9 @@ final class FinderModules: ObservableObject {
                     // authenticated request without holding the socket open.
                     let queued = DispatchQueue.main.sync { [weak self] in
                         guard let self, self.acceptsOperation(name), !self.removalInProgress else { return false }
+                        let permanent = self.keys.permanentRemoval(request)
                         Task { @MainActor in
-                            await self.removeSelection(selection, permanent: request.purpose == .deleteImmediately,
-                                                       sessionName: name)
+                            await self.removeSelection(selection, permanent: permanent, sessionName: name)
                         }
                         return true
                     }

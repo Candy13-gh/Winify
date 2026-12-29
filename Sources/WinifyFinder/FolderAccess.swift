@@ -35,9 +35,11 @@ enum FolderAccess {
         return try resolve(data, folders: folders)
     }
 
-    static func requestRemoval(_ urls: [URL], permanent: Bool, session: String) async throws {
+    static func requestRemoval(_ urls: [URL], permanent: Bool, session: String,
+                               opened: TimeInterval, invoked: TimeInterval) async throws {
         let request = FolderRequest(purpose: permanent ? .deleteImmediately : .trash, folders: [],
-                                    selection: urls, sessionName: session)
+                                    selection: urls, sessionName: session, menuUptime: invoked,
+                                    removalMenuOpened: opened)
         guard try await exchange(request) == FolderRequest.accepted else { throw GrantChannel.Failure.transfer }
     }
 

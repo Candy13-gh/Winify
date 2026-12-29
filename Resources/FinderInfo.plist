@@ -5,7 +5,7 @@
     <key>CFBundleExecutable</key><string>WinifyFinder</string>
     <key>CFBundleName</key><string>WinifyFinder</string>
     <key>CFBundleDisplayName</key><string>Winify</string>
-    <key>CFBundleVersion</key><string>83</string>
+    <key>CFBundleVersion</key><string>84</string>
     <key>CFBundleShortVersionString</key><string>0.2.1</string>
     <key>CFBundlePackageType</key><string>XPC!</string>
     <key>NSDesktopFolderUsageDescription</key>

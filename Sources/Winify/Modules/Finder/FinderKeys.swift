@@ -67,6 +67,34 @@ final class FinderKeys {
         }
     }
 
+    // A Finder Sync action arrives after menu tracking. Keep only the Shift bit
+    // and time of the last possible activation, never a key code or pointer location.
+    struct RemovalTrigger {
+        private var last: (time: TimeInterval, shift: Bool)?
+
+        mutating func observe(_ type: CGEventType, code: Int = 0, flags: CGEventFlags, time: TimeInterval) {
+            let confirmKey = type == .keyDown && [kVK_Return, kVK_ANSI_KeypadEnter, kVK_Space].contains(code)
+            last = type == .leftMouseUp || confirmKey ? (time, flags.contains(.maskShift)) : nil
+        }
+
+        mutating func consume(_ request: FolderRequest) -> Bool? {
+            defer { last = nil }
+            guard let last, let opened = request.removalMenuOpened, let invoked = request.menuUptime,
+                  opened > 0, opened < last.time, last.time <= invoked, invoked - last.time < 0.75
+            else { return nil }
+            return last.shift
+        }
+    }
+
+    private var removalTrigger = RemovalTrigger()
+
+    func permanentRemoval(_ request: FolderRequest) -> Bool {
+        let trigger = removalTrigger.consume(request)
+        let held = request.purpose == .deleteImmediately
+        log.debug("Removal modifier: matched=\(trigger != nil, privacy: .public), changed=\(trigger != nil && trigger != held, privacy: .public)")
+        return trigger ?? held
+    }
+
     private let marker = Int64.random(in: 1...Int64.max)
     private var pending: Capture?
     private var cutCount: Int?
@@ -103,7 +131,8 @@ final class FinderKeys {
         }
         stop()
         guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first else { return false }
-        let mask: CGEventMask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.keyUp.rawValue)
+        let events: [CGEventType] = [.keyDown, .keyUp, .leftMouseDown, .leftMouseUp, .rightMouseDown, .otherMouseDown]
+        let mask = events.reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
         guard let port = CGEvent.tapCreateForPid(pid: app.processIdentifier, place: .headInsertEventTap,
                 options: .defaultTap, eventsOfInterest: mask, callback: { _, type, event, info in
                     guard let info else { return Unmanaged.passUnretained(event) }
@@ -131,6 +160,7 @@ final class FinderKeys {
         app = nil
         root = nil
         session = nil
+        removalTrigger = RemovalTrigger()
         resetCut()
         held.removeAll()
     }
@@ -140,12 +170,18 @@ final class FinderKeys {
     private func process(_ type: CGEventType, _ event: CGEvent) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             held.removeAll()
+            removalTrigger = RemovalTrigger()
             if let port { CGEvent.tapEnable(tap: port, enable: true) }
             return false
         }
         guard event.getIntegerValueField(.eventSourceUserData) != marker else { return false }
+        if type != .keyDown && type != .keyUp {
+            removalTrigger.observe(type, flags: event.flags, time: Double(event.timestamp) / 1e9)
+            return false
+        }
         let code = Int(event.getIntegerValueField(.keyboardEventKeycode))
         if type == .keyUp { return held.remove(code) != nil }
+        removalTrigger.observe(type, code: code, flags: event.flags, time: Double(event.timestamp) / 1e9)
         guard type == .keyDown, session != nil else { return false }
         if event.getIntegerValueField(.keyboardEventAutorepeat) != 0 { return held.contains(code) }
         held.remove(code)

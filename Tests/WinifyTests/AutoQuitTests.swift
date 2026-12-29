@@ -693,6 +693,11 @@ enum AutoQuitTests {
         let folder = selection(folder: true)
         precondition(folder.items.map(\.title) == ["剪切", "复制", "粘贴", "重命名", "删除"])
         precondition(items.items[2].action == NSSelectorFromString("renameFiles:"))
+        for menu in [items, folder] {
+            let remove = menu.items.last!
+            precondition(remove.action == NSSelectorFromString("removeFiles:") && remove.tag > 0)
+            precondition(TimeInterval(remove.tag) / 1000 <= ProcessInfo.processInfo.systemUptime)
+        }
         precondition(folder.items[3].action == items.items[2].action && items.items[2].image != nil)
         precondition(folder.items[2].tag == count && folder.items[2].action != menu.items[1].action)
         precondition(!items.items.contains(where: \.isAlternate) && !folder.items.contains(where: \.isAlternate))
@@ -858,6 +863,34 @@ enum AutoQuitTests {
     }
 
     static func checkRemovals() throws {
+        var trigger = FinderKeys.RemovalTrigger()
+        let menu = FolderRequest(purpose: .trash, folders: [], menuUptime: 14.15, removalMenuOpened: 10)
+        let data = try PropertyListEncoder().encode(menu)
+        let request = try PropertyListDecoder().decode(FolderRequest.self, from: data)
+        for shift in [true, false] {
+            let flags: CGEventFlags = shift ? .maskShift : []
+            trigger.observe(.leftMouseDown, flags: flags, time: 13.92)
+            trigger.observe(.leftMouseUp, flags: flags, time: 14)
+            precondition(trigger.consume(request) == shift)
+            precondition(trigger.consume(request) == nil)
+            for key in [kVK_Return, kVK_ANSI_KeypadEnter, kVK_Space] {
+                trigger.observe(.keyDown, code: key, flags: flags, time: 14)
+                precondition(trigger.consume(request) == shift)
+            }
+        }
+        for time in [9.99, 12, 14.16] {
+            trigger.observe(.leftMouseUp, flags: .maskShift, time: time)
+            precondition(trigger.consume(request) == nil)
+        }
+        for type in [CGEventType.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown] {
+            trigger.observe(.leftMouseUp, flags: .maskShift, time: 14)
+            trigger.observe(type, code: kVK_Escape, flags: [], time: 14.05)
+            precondition(trigger.consume(request) == nil)
+        }
+        trigger.observe(.leftMouseUp, flags: .maskShift, time: 14)
+        trigger.observe(.leftMouseUp, flags: [], time: 14.12)
+        precondition(trigger.consume(request) == false)
+        print("PASS  Finder delete uses Shift at activation only once, rejects stale, pre-menu and interrupted clicks")
         let files = FileManager.default
         let dir = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try files.createDirectory(at: dir, withIntermediateDirectories: false)
