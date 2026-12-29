@@ -72,6 +72,10 @@ struct DockClick {
 private final class DockTap {
     private let dock: NSRunningApplication
     private let worker = DispatchQueue(label: "Winify.DockAX", qos: .userInteractive)
+    // A slow background app must never hold up the click path.
+    private let previewWorker = DispatchQueue(label: "Winify.DockPreview", qos: .userInitiated)
+    private var previewRunning = false
+    private var pendingPoint: CGPoint?
     private var port: CFMachPort?
     private var picker: DockPicker?
     private let marker = Int64.random(in: 1...Int64.max)
@@ -100,7 +104,8 @@ private final class DockTap {
             .first(where: { !$0.isTerminated }) else { return nil }
         dock = app
         let mask: CGEventMask = (1 << CGEventType.leftMouseDown.rawValue) |
-            (1 << CGEventType.leftMouseUp.rawValue) | (1 << CGEventType.leftMouseDragged.rawValue)
+            (1 << CGEventType.leftMouseUp.rawValue) | (1 << CGEventType.leftMouseDragged.rawValue) |
+            (1 << CGEventType.mouseMoved.rawValue)
         guard let port = CGEvent.tapCreateForPid(pid: dock.processIdentifier, place: .headInsertEventTap,
                 options: .defaultTap, eventsOfInterest: mask, callback: { proxy, type, event, info in
                     guard let info else { return Unmanaged.passUnretained(event) }
@@ -134,6 +139,7 @@ private final class DockTap {
     }
 
     func stop() {
+        pendingPoint = nil
         stopLearning()
         if let appActivation { NSWorkspace.shared.notificationCenter.removeObserver(appActivation) }
         appActivation = nil
@@ -170,7 +176,17 @@ private final class DockTap {
             return false
         }
         guard event.getIntegerValueField(.eventSourceUserData) != marker else { return false }
+        if type == .mouseMoved {
+            guard press == nil, DockClick.plain(event.flags),
+                  picker?.keepsOpen(at: event.location, flags: event.flags) != true else {
+                pendingPoint = nil
+                return false
+            }
+            preview(at: event.location)
+            return false
+        }
         if type == .leftMouseDown {
+            pendingPoint = nil
             stopLearning()
             passThrough(proxy)
             guard DockClick.plain(event.flags), let copy = event.copy() else {
@@ -185,7 +201,7 @@ private final class DockTap {
             }
             // Consume both halves of a repeat without dismissing, looking up
             // windows or losing scroll position. Long presses and drags pass through.
-            if picker?.keepsOpen(at: copy.location, flags: copy.flags) == true {
+            if picker?.consumesClick(at: copy.location, flags: copy.flags) == true {
                 current.repeatsPicker = true
                 return true
             }
@@ -225,6 +241,35 @@ private final class DockTap {
         current.up = up
         if let hit = current.target { finish(current, hit, proxy: proxy) }
         return true
+    }
+
+    // Start immediately on entry. During an AX read only keep the latest
+    // pointer position, then check the live cursor before showing anything.
+    private func preview(at point: CGPoint) {
+        guard !previewRunning else { pendingPoint = point; return }
+        previewRunning = true
+        let started = ProcessInfo.processInfo.systemUptime
+        let deadline = DispatchTime.now() + .milliseconds(210)
+        previewWorker.async { [weak self, instances, pid = dock.processIdentifier] in
+            let hit = DockWindows.lookup(dock: pid, at: point, deadline: deadline, instances: instances, preview: true)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.previewRunning = false
+                let next = self.pendingPoint
+                self.pendingPoint = nil
+                guard self.active, self.press == nil, let cursor = CGEvent(source: nil),
+                      DockClick.plain(CGEventSource.flagsState(.combinedSessionState)),
+                      NSEvent.pressedMouseButtons == 0 else { return }
+                let location = cursor.location
+                guard self.picker?.keepsOpen(at: location, flags: []) != true else { return }
+                if case .windows(let windows) = hit, windows.icon.contains(location),
+                   DockClick.uninterrupted(since: started) {
+                    self.showPicker(windows)
+                } else if let next, next != point {
+                    self.preview(at: next)
+                }
+            }
+        }
     }
 
     private func stopLearning() {
@@ -288,16 +333,21 @@ private final class DockTap {
             // A rapid second click may already have queued its lookup
             // before the first picker became visible.
             if self.picker?.keepsOpen(at: current.down.location, flags: current.down.flags) == true { return }
-            self.picker?.dismiss()
-            let ordered = self.order(for: hit.app).arrange(hit)
-            let list = DockPicker(ordered, worker: self.worker)
-            self.picker = list
-            list.show { [weak self, weak list] selected in
-                guard let self, self.picker === list else { return }
-                self.picker = nil
-                guard let selected, self.active else { return }
-                self.worker.async { ordered.perform(selected) }
-            }
+            self.showPicker(hit)
+        }
+    }
+
+    private func showPicker(_ hit: DockWindows) {
+        guard !hit.app.isTerminated else { return }
+        self.picker?.dismiss()
+        let ordered = self.order(for: hit.app).arrange(hit)
+        let list = DockPicker(ordered, worker: self.worker)
+        self.picker = list
+        list.show { [weak self, weak list] selected in
+            guard let self, self.picker === list else { return }
+            self.picker = nil
+            guard let selected, self.active else { return }
+            self.worker.async { ordered.perform(selected) }
         }
     }
 }
