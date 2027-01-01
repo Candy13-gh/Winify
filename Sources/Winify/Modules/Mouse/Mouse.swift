@@ -66,28 +66,17 @@ private final class WheelTap {
     private var source: CFRunLoopSource!
     private var motion: WheelMotion?
     private var mirrorApp: NSRunningApplication?
-    private var mirrorLaunch: NSObjectProtocol?
+    private var observers: [NSObjectProtocol] = []
+    private var swipeTap: MirrorSwipeTap?
     private var mirrorScroll: MirrorScroll?
     private var timer: Timer?
     private var lastZoom: (pid: pid_t, inward: Bool, time: TimeInterval)?
-    var settings: MouseSettings { didSet { cancel(); lastZoom = nil } }
+    var settings: MouseSettings { didSet { cancel(); lastZoom = nil; refreshMirror() } }
     var active: Bool { CFMachPortIsValid(port) && CGEvent.tapIsEnabled(tap: port) }
 
     init?(settings: MouseSettings) {
         self.settings = settings
-        // Resolve the app outside the tap. Scrolling follows the event target,
-        // even when the foreground app is on the other side of the screen.
-        mirrorLaunch = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main
-        ) { [weak self] note in
-            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-                  app.bundleIdentifier == MirrorScroll.bundleID else { return }
-            self?.mirrorApp = app
-        }
-        mirrorApp = NSRunningApplication.runningApplications(withBundleIdentifier: MirrorScroll.bundleID)
-            .first { !$0.isTerminated }
-        let mask = (CGEventMask(1) << CGEventType.scrollWheel.rawValue)
-                 | (CGEventMask(1) << MirrorGesture.type.rawValue)
+        let mask = CGEventMask(1) << CGEventType.scrollWheel.rawValue
         guard let port = CGEvent.tapCreate(tap: .cgAnnotatedSessionEventTap, place: .tailAppendEventTap,
             options: .defaultTap, eventsOfInterest: mask, callback: { _, type, event, context in
                 guard let context else { return Unmanaged.passUnretained(event) }
@@ -104,10 +93,34 @@ private final class WheelTap {
         self.source = source
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: port, enable: true)
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification,
+                     NSWorkspace.didWakeNotification] {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                if note.name == NSWorkspace.didWakeNotification || app?.bundleIdentifier == MirrorScroll.bundleID {
+                    self?.refreshMirror()
+                }
+            })
+        }
+        refreshMirror()
+    }
+
+    private func refreshMirror() {
+        swipeTap = nil
+        mirrorApp = NSRunningApplication.runningApplications(withBundleIdentifier: MirrorScroll.bundleID)
+            .first { !$0.isTerminated }
+        if let mirrorApp {
+            swipeTap = MirrorSwipeTap(app: mirrorApp, settings: settings) { [weak self] in self?.cancel() }
+            let ready = swipeTap != nil
+            Logger(subsystem: "io.github.candy13-gh.Winify", category: "Mouse")
+                .notice("Mirror swipe available: \(ready, privacy: .public)")
+        }
     }
 
     deinit {
-        if let mirrorLaunch { NSWorkspace.shared.notificationCenter.removeObserver(mirrorLaunch) }
+        for observer in observers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
+        swipeTap = nil
         cancel()
         if let port { CFMachPortInvalidate(port) }
         if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
@@ -117,10 +130,6 @@ private final class WheelTap {
         timer?.invalidate()
         timer = nil
         motion = nil
-        if let scroll = mirrorScroll, let app = mirrorApp,
-           app.processIdentifier == scroll.pid, !app.isTerminated {
-            scroll.finish().forEach(postMirror)
-        }
         mirrorScroll = nil
     }
 
@@ -132,8 +141,7 @@ private final class WheelTap {
         if mirrorScroll?.append(event, x: x, y: y) == true { return nil }
         cancel()
         guard let scroll = MirrorScroll(pid: pid, event: event, x: x, y: y, settings: settings,
-                                        reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
-                                        screenSpan: span(at: event.location, horizontal: x != 0))
+                                        reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         else { return Unmanaged.passUnretained(event) }
         let packet = scroll.next()
         guard let first = packet.first else { return Unmanaged.passUnretained(event) }
@@ -144,12 +152,6 @@ private final class WheelTap {
             }
             timer = watch
             RunLoop.main.add(watch, forMode: .common)
-        }
-        // Keep a previous lift and the next contact ordered on the same
-        // session queue, including when reversing the wheel mid-gesture.
-        if scroll.simulating {
-            packet.forEach(postMirror)
-            return nil
         }
         return Unmanaged.passRetained(first)
     }

@@ -984,14 +984,14 @@ enum AutoQuitTests {
 
     @MainActor static func checkCredits(_ general: NSWindow) throws {
         let projects = Credit.projects
-        precondition(projects.count == 14 && Set(projects.map(\.id)).count == projects.count)
+        precondition(projects.count == 16 && Set(projects.map(\.id)).count == projects.count)
         precondition(projects.filter { $0.license == .unspecified }.map(\.title) == ["Macsimize", "FinderRefresh"])
         for project in projects where project.license != .unspecified {
             let text = project.text() ?? ""
             precondition(text.count > 1000 && text.lowercased().contains("license"), project.title)
             precondition(project.sourceURL.path.contains("/blob/" + project.revision + "/"))
         }
-        print("PASS  credits list 14 projects and 12 local license texts")
+        print("PASS  credits list 16 projects and 14 local license texts")
         click(general, at: CGPoint(x: general.frame.width - 83, y: general.frame.height - 73), keepOpen: true)
         RunLoop.main.run(until: Date().addingTimeInterval(0.35))
         guard let sheet = general.attachedSheet else { fatalError("Missing credits sheet") }

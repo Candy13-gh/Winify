@@ -6,6 +6,7 @@ struct Credit: Identifiable {
         case gpl = "GPL-3.0"
         case gplPlus = "GPL-3.0+"
         case apache = "Apache-2.0"
+        case ccByNC = "CC BY-NC 4.0"
         case mmf = "MMF License"
         case unspecified = "未注明许可"
     }
@@ -32,6 +33,7 @@ struct Credit: Identifiable {
     var resource: String? {
         switch license {
         case .mit: return String(id.split(separator: "/")[1])
+        case .ccByNC: return "Mos"
         case .mmf: return "MMF"
         case .gpl, .gplPlus: return "GPL-3.0"
         case .apache: return "Apache-2.0"
@@ -55,6 +57,10 @@ struct Credit: Identifiable {
                "关闭最后一个窗口后退出应用", .gpl),
         Credit("Mac Mouse Fix", "noah-nuebling/mac-mouse-fix", "3.1.0",
                "滚轮加速、惯性、修饰键与触控板模拟", .mmf),
+        Credit("Swipewheel", "Saba-Burduli/swipewheel", "449704e9f7637cd267b0590d7fd7b364a20b11c6",
+               "镜像触控板识别和滑动速度", .mit),
+        Credit("Mos", "Caldis/Mos", "67df39816e76b30eb484bbac0dd510db317c7289",
+               "iPhone 镜像滚动事件研究", .ccByNC),
         Credit("iphone-mirror-mcp", "nickatnight96/iphone-mirror-mcp", "14da7d5c244f1bac933874b67d9f9f3dde4ad757",
                "iPhone 镜像滚动手势对照实验", .mit),
         Credit("DotQuit", "nodemt/DotQuit", "4355c73abfa0e681ab2c924880cc965f3a771040",

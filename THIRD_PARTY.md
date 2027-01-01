@@ -8,6 +8,8 @@ Winify 使用 Apple 系统框架构建。以下项目没有作为库链接进应
 | --- | --- | --- |
 | [Swift Quit](https://github.com/onebadidea/swiftquit/tree/e79862878defee63c77012b45f1af74cdb02bf72) | 关闭最后一个窗口后退出应用 | [GPL-3.0](Resources/Licenses/GPL-3.0.txt) |
 | [Mac Mouse Fix](https://github.com/noah-nuebling/mac-mouse-fix/tree/3.1.0) | 滚轮加速、惯性、修饰键与触控板模拟 | [MMF License](Resources/Licenses/MMF.txt) |
+| [Swipewheel](https://github.com/Saba-Burduli/swipewheel/tree/449704e9f7637cd267b0590d7fd7b364a20b11c6) | Saba Burduli 的 Trackpad.swift 和 SwipeEngine.swift，改写设备识别及滑动生成，支持横向、修饰键与窗口遮挡检查 | [MIT](Resources/Licenses/swipewheel.txt) |
+| [Mos](https://github.com/Caldis/Mos/pull/1045) | Caldis 的镜像兼容性实验，仅参考研究结论，未引入代码或资源 | [CC BY-NC 4.0](https://github.com/Caldis/Mos/blob/67df39816e76b30eb484bbac0dd510db317c7289/LICENSE) |
 | [iphone-mirror-mcp](https://github.com/nickatnight96/iphone-mirror-mcp/tree/14da7d5c244f1bac933874b67d9f9f3dde4ad757) | 对照测试镜像滚动手势，未引入上游代码 | [MIT](Resources/Licenses/iphone-mirror-mcp.txt) |
 | [DotQuit](https://github.com/nodemt/DotQuit/tree/4355c73abfa0e681ab2c924880cc965f3a771040) | 窗口关闭后的延迟检查 | [GPL-3.0](Resources/Licenses/GPL-3.0.txt) |
 | [Woosh](https://github.com/notdanna/woosh/tree/431f69312c9cf4242a3a0665f4358839445af5fe) | 窗口缩放与关窗退出 | [GPL-3.0-or-later](Resources/Licenses/GPL-3.0.txt) |
