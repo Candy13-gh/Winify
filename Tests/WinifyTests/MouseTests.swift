@@ -156,7 +156,7 @@ extension AutoQuitTests {
             precondition(event.getIntegerValueField(.scrollWheelEventDeltaAxis1) == Int64(dy(event).signum()))
         }
         let swipeTravel = -packets.map(dy).reduce(0, +)
-        precondition((85...145).contains(swipeTravel) && dy(packets[packets.count-2]) <= -15)
+        precondition((70...88).contains(swipeTravel) && (-15 ... -12).contains(dy(packets[packets.count-2])))
         print("PASS  mirror trackpad identity, raw and accelerated deltas, phone-side glide, travel \(swipeTravel)")
         var spin = swipe()
         var burstEvents = [CGEvent]()

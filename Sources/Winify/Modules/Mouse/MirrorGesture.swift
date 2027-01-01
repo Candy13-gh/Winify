@@ -69,7 +69,9 @@ struct MirrorGesture {
         let dt = min(2 * MirrorScroll.interval, max(0, now - previous))
         previous = now
         let boost = gap.map { min(1, max(0, (0.065 - $0) / 0.045)) } ?? 0
-        let target = (action == .fast ? 3000 : 1350 + 1350 * boost) * speed
+        // A list continues moving on the phone after lift. Keep ordinary
+        // notches short while reserving higher velocity for deliberate spins.
+        let target = (action == .fast ? 3000 : 900 + 1260 * boost) * speed
         let next = velocity + min(1, dt / 0.035) * (target - velocity)
         fraction += (velocity + next) * 0.5 * dt
         velocity = next
