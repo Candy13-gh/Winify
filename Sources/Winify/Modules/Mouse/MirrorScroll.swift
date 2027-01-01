@@ -15,7 +15,11 @@ final class MirrorScroll {
     private let steps: Int
     private var remaining = 0
     private var frames = 0
-    var finished: Bool { frames == 0 }
+    private var prime: CGEvent?
+    private var lift: CGEvent?
+    private var began = false
+    var simulating: Bool { lift != nil }
+    var finished: Bool { frames == 0 && !simulating }
 
     static func targets(_ event: CGEvent, pid: pid_t) -> Bool {
         pid > 0 && event.getIntegerValueField(.eventTargetUnixProcessID) == Int64(pid)
@@ -28,6 +32,15 @@ final class MirrorScroll {
         self.y = y
         point = event.location
         flags = event.flags
+        if settings.simulateTrackpad {
+            // Reserve both boundaries before sending anything. The lift must
+            // still be available after a failed allocation or a cancelled timer.
+            guard let start = Wheel.pixels(x: 0, y: 0, at: point, flags: flags),
+                  let end = Wheel.pixels(x: 0, y: 0, at: point, flags: flags) else { return nil }
+            start.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(CGScrollPhase.mayBegin.rawValue))
+            prime = start
+            lift = end
+        }
         let pixels: Int
         switch settings.action(flags) {
         case .precise: pixels = 1
@@ -64,10 +77,30 @@ final class MirrorScroll {
     }
 
     func next() -> CGEvent? {
-        guard frames > 0 else { return nil }
+        if let prime {
+            self.prime = nil
+            return prime
+        }
+        guard frames > 0 else { return finish() }
         let delta = (remaining + frames - 1) / frames
         remaining -= delta
         frames -= 1
-        return Wheel.pixels(x: x * delta, y: y * delta, at: point, flags: flags)
+        guard let sample = Wheel.pixels(x: x * delta, y: y * delta, at: point, flags: flags) else { return nil }
+        if simulating {
+            let phase: CGScrollPhase = began ? .changed : .began
+            sample.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue))
+            began = true
+        }
+        return sample
+    }
+
+    func finish() -> CGEvent? {
+        frames = 0
+        defer { prime = nil; lift = nil }
+        guard prime == nil, let lift else { return nil }
+        let phase: CGScrollPhase = began ? .ended : .cancelled
+        lift.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue))
+        lift.timestamp = DispatchTime.now().uptimeNanoseconds
+        return lift
     }
 }

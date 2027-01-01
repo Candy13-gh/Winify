@@ -9,6 +9,10 @@ extension AutoQuitTests {
         precondition(ModuleID.added(in: modules) == [.mouse] && !ModuleID.mouse.ready(in: modules))
         model.settings.speed = 1.4
         model.settings.command = .system
+        let legacy = try! JSONEncoder().encode(model.settings)
+        let decoded = try! JSONDecoder().decode(MouseSettings.self, from: legacy)
+        precondition(decoded.simulateTrackpad && decoded.command == .system && decoded.speed == 1.4)
+        model.settings.simulateTrackpad = false
         let saved = Mouse(defaults: defaults)
         precondition(saved.enabled && saved.settings == model.settings)
         ModuleID.mouse.setAdded(false, in: modules)
@@ -65,6 +69,7 @@ extension AutoQuitTests {
         print("PASS  continuous and phased events bypass mouse optimization, emitted pixels never loop")
 
         settings = MouseSettings()
+        settings.simulateTrackpad = false
         let mirror = line(1)
         mirror.setIntegerValueField(.eventTargetUnixProcessID, value: 42)
         precondition(MirrorScroll.targets(mirror, pid: 42))
@@ -102,6 +107,7 @@ extension AutoQuitTests {
         settings.smoothness = .off
         precondition(drain(gesture(mirror)) == [112])
         settings = MouseSettings()
+        settings.simulateTrackpad = false
         let pair = gesture(mirror)
         precondition(pair.append(mirror, x: 0, y: -1))
         precondition(drain(pair).reduce(0, +) == -300)
@@ -119,6 +125,43 @@ extension AutoQuitTests {
         mirror.setIntegerValueField(.eventTargetUnixProcessID, value: 43)
         precondition(!interrupted.append(mirror, x: 0, y: -1))
         print("PASS  iPhone Mirroring target, plain pixel events, short bounded bursts and interruption")
+
+        settings.simulateTrackpad = true
+        mirror.setIntegerValueField(.eventTargetUnixProcessID, value: 42)
+        func sample(_ e: CGEvent?, _ phase: NSEvent.Phase) -> NSEvent {
+            guard let e, let ns = NSEvent(cgEvent: e) else { fatalError("Missing trackpad sample") }
+            precondition(ns.phase == phase && ns.hasPreciseScrollingDeltas && ns.momentumPhase.isEmpty)
+            precondition(route(e) == .pass)
+            if phase == .mayBegin || phase == .ended || phase == .cancelled {
+                precondition(ns.scrollingDeltaX == 0 && ns.scrollingDeltaY == 0)
+            }
+            return ns
+        }
+        let trackpad = gesture(mirror)
+        _ = sample(trackpad.next(), .mayBegin)
+        var travelY = sample(trackpad.next(), .began).scrollingDeltaY
+        precondition(trackpad.append(mirror, x: 0, y: -1))
+        for _ in 0..<5 { travelY += sample(trackpad.next(), .changed).scrollingDeltaY }
+        precondition(travelY == -300)
+        _ = sample(trackpad.next(), .ended)
+        precondition(trackpad.finished && trackpad.next() == nil && trackpad.finish() == nil)
+        let cancelled = gesture(mirror)
+        _ = sample(cancelled.next(), .mayBegin)
+        _ = sample(cancelled.finish(), .cancelled)
+        precondition(cancelled.next() == nil)
+        let reverse = gesture(mirror)
+        _ = sample(reverse.next(), .mayBegin)
+        _ = sample(reverse.next(), .began)
+        precondition(!reverse.append(mirror, x: 0, y: 1))
+        _ = sample(reverse.finish(), .ended)
+        precondition(reverse.next() == nil)
+        mirror.flags = .maskShift
+        let side = gesture(mirror, reduced: true)
+        _ = sample(side.next(), .mayBegin)
+        let step = sample(side.next(), .began)
+        precondition(step.scrollingDeltaX == -150 && step.scrollingDeltaY == 0)
+        _ = sample(side.next(), .ended)
+        print("PASS  simulated trackpad phases, continuous ticks, release exactly once, reversal and horizontal axis")
 
         precondition(route(line(12)) == route(line(1)) && route(line(1, x: 1)) == .pass)
         func tick(_ time: Double, _ previous: WheelMotion? = nil, y: Int = 1,

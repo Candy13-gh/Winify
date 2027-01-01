@@ -32,7 +32,7 @@ enum WinifyPanel: Hashable {
         case .module(.inputSource), .module(.switcher): return CGSize(width: 460, height: 286)
         case .module(.keyboard): return CGSize(width: 460, height: 336)
         case .module(.dock): return CGSize(width: 460, height: 251)
-        case .module(.mouse): return CGSize(width: 474, height: 481)
+        case .module(.mouse): return CGSize(width: 474, height: 527)
         case .module(.maximize): return CGSize(width: 460, height: 206)
         case .module(.refresh): return CGSize(width: 460, height: 164)
         }
@@ -49,7 +49,7 @@ enum WinifyPanel: Hashable {
         case .module(.inputSource), .module(.switcher): return CGSize(width: 420, height: 286)
         case .module(.keyboard): return CGSize(width: 420, height: 326)
         case .module(.dock): return CGSize(width: 420, height: 251)
-        case .module(.mouse): return CGSize(width: 424, height: 481)
+        case .module(.mouse): return CGSize(width: 424, height: 527)
         case .module(.maximize): return CGSize(width: 420, height: 206)
         case .module(.refresh): return CGSize(width: 420, height: 164)
         }

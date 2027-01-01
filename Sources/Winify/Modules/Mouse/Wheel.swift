@@ -11,6 +11,13 @@ struct MouseSettings: Codable, Equatable {
         case zoom = "缩放", horizontal = "横向滚动", precise = "精细滚动", fast = "快速滚动", system = "交给系统"
     }
 
+    // Optional storage keeps settings from older versions decodable.
+    private var mirrorGesture: Bool?
+    var simulateTrackpad: Bool {
+        get { mirrorGesture ?? true }
+        set { mirrorGesture = newValue ? nil : false }
+    }
+
     var reverse = true
     var smoothness = Smoothness.regular
     var speed = 1.0

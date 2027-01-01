@@ -116,7 +116,16 @@ private final class WheelTap {
         timer?.invalidate()
         timer = nil
         motion = nil
+        if let scroll = mirrorScroll, let lift = scroll.finish(), let app = mirrorApp,
+           app.processIdentifier == scroll.pid, !app.isTerminated {
+            postMirror(lift)
+        }
         mirrorScroll = nil
+    }
+
+    private func postMirror(_ event: CGEvent) {
+        event.setIntegerValueField(.eventSourceUserData, value: Wheel.mirrorMarker)
+        event.post(tap: .cgSessionEventTap)
     }
 
     private func startMirror(_ event: CGEvent, pid: pid_t, x: Int, y: Int) -> Unmanaged<CGEvent>? {
@@ -133,6 +142,12 @@ private final class WheelTap {
             timer = watch
             RunLoop.main.add(watch, forMode: .common)
         }
+        // Keep a previous lift and the next mayBegin ordered on the same
+        // session queue, including when reversing the wheel mid-gesture.
+        if scroll.simulating {
+            postMirror(first)
+            return nil
+        }
         return Unmanaged.passRetained(first)
     }
 
@@ -141,8 +156,7 @@ private final class WheelTap {
               app.processIdentifier == scroll.pid, !app.isTerminated, let cursor = CGEvent(source: nil),
               scroll.matches(cursor.location, flags: CGEventSource.flagsState(.combinedSessionState)),
               let event = scroll.next() else { cancel(); return }
-        event.setIntegerValueField(.eventSourceUserData, value: Wheel.mirrorMarker)
-        event.post(tap: .cgSessionEventTap)
+        postMirror(event)
         if scroll.finished { cancel() }
     }
 
