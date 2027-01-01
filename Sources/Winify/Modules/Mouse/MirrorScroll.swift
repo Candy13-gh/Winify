@@ -1,17 +1,20 @@
 import CoreGraphics
 import Foundation
 
-// Keep each notch short, with larger pixel steps than desktop scrolling.
-// Use the same session route as desktop scrolling.
+// Isolate simulated trackpad scrolling and the plain pixel fallback from desktop scrolling.
 final class MirrorScroll {
     static let bundleID = "com.apple.ScreenContinuity"
     static let interval: TimeInterval = 1.0 / 60
+    static let tickWindow = 0.160
     let pid: pid_t
     private let point: CGPoint
     private let flags: CGEventFlags
     private let x: Int
     private let y: Int
     private let amount: Int
+    private let peak: Double
+    private var lastTick: TimeInterval
+    private var gaps = [tickWindow]
     private let steps: Int
     private var remaining = 0
     private var frames = 0
@@ -24,7 +27,7 @@ final class MirrorScroll {
     }
 
     init?(pid: pid_t, event: CGEvent, x: Int, y: Int, settings: MouseSettings, reduced: Bool,
-          now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+          screenSpan: Double? = nil, now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         guard Self.targets(event, pid: pid) else { return nil }
         self.pid = pid
         self.x = x
@@ -49,6 +52,13 @@ final class MirrorScroll {
             }
         }
         amount = max(1, Int(Double(pixels) * settings.speed))
+        lastTick = event.timestamp == 0 ? now : Double(event.timestamp) / 1e9
+        let span = x == 0 ? 1080.0 : 1920.0
+        let ratio = min(3, max(0.5, (screenSpan ?? span) / span))
+        switch settings.action(flags) {
+        case .precise, .fast: peak = Double(amount)
+        default: peak = 180 * (0.9 + 0.1 * ratio) * settings.speed
+        }
         steps = immediate ? 1 : min(amount, settings.smoothness == .high ? 7 : 5)
         if let gesture { _ = gesture.add(amount, now: now) } else { enqueue() }
     }
@@ -68,7 +78,21 @@ final class MirrorScroll {
     func append(_ event: CGEvent, x: Int, y: Int, now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
         guard !finished, Self.targets(event, pid: pid), self.x == x, self.y == y,
               matches(event.location, flags: event.flags) else { return false }
-        if let gesture { return gesture.add(amount, now: now) }
+        if let gesture {
+            let time = event.timestamp == 0 ? now : Double(event.timestamp) / 1e9
+            let gap = time - lastTick
+            guard gap >= 0, gap <= Self.tickWindow else { return false }
+            lastTick = time
+            // The high-smoothness preset starts the three-interval mean
+            // with a slow tick so an isolated double notch stays precise.
+            if gaps.count == 3 { gaps.removeFirst() }
+            gaps.append(max(0.001, gap))
+            let rate = min(1 / 0.015, Double(gaps.count) / gaps.reduce(0, +))
+            let slow = 1 / Self.tickWindow
+            let fraction = max(0, (rate - slow) / (1 / 0.015 - slow))
+            let travel = Double(amount) + max(0, peak - Double(amount)) * fraction
+            return gesture.add(Int(travel), now: now)
+        }
         enqueue()
         return true
     }

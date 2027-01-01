@@ -133,7 +133,8 @@ private final class WheelTap {
         if mirrorScroll?.append(event, x: x, y: y) == true { return nil }
         cancel()
         guard let scroll = MirrorScroll(pid: pid, event: event, x: x, y: y, settings: settings,
-                                        reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+                                        reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+                                        screenSpan: span(at: event.location, horizontal: x != 0))
         else { return Unmanaged.passUnretained(event) }
         let packet = scroll.next()
         guard let first = packet.first else { return Unmanaged.passUnretained(event) }

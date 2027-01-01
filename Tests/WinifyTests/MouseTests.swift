@@ -168,7 +168,8 @@ extension AutoQuitTests {
         precondition(reverse.next().isEmpty && reverse.finish().isEmpty)
         let fling = MirrorScroll(pid: 42, event: mirror, x: 0, y: -1, settings: settings, reduced: false, now: 1)!
         checkPair(fling.next(now: 1), .began)
-        precondition(fling.next(now: 1.13).count == 3)
+        checkPair(fling.next(now: 1.13), .changed)
+        precondition(fling.next(now: 1.18).count == 3)
         precondition(!fling.append(mirror, x: 0, y: -1))
         let stop = fling.finish()
         precondition(stop.count == 1 && NSEvent(cgEvent: stop[0])!.momentumPhase == .ended)
@@ -181,6 +182,51 @@ extension AutoQuitTests {
         checkPair(Array(immediateSide.suffix(2)), .ended)
         precondition(NSEvent(cgEvent: immediateSide[0])!.scrollingDeltaX == -90)
         print("PASS  paired trackpad contact and lift, momentum and interruption, travel \(touchDistance) -> \(distanceY)")
+
+        // Replay discrete wheel ticks independently of the animation timer.
+        // Especially cover ticks arriving faster than a 60 Hz display.
+        func replay(_ count: Int, gap: Int) -> (travel: Int, first100: Int, contacts: Int) {
+            let e = line(1)
+            e.setIntegerValueField(.eventTargetUnixProcessID, value: 42)
+            e.timestamp = 1_000_000_000
+            let pad = MirrorScroll(pid: 42, event: e, x: 0, y: 1, settings: settings,
+                                   reduced: false, now: 1)!
+            var travel = 0, first100 = 0, starts = 0, lifts = 0, stops = 0, frame = 0
+            var beforeLastTick = 0
+            for ms in 0...2000 {
+                let now = 1 + Double(ms) / 1000
+                if ms > 0 && ms % gap == 0 && ms / gap < count {
+                    beforeLastTick = travel
+                    e.timestamp = UInt64(1000 + ms) * 1_000_000
+                    precondition(pad.append(e, x: 0, y: 1, now: now))
+                }
+                guard ms * 60 >= frame * 1000 else { continue }
+                frame += 1
+                for event in pad.next(now: now) where event.type == .scrollWheel {
+                    let wheel = NSEvent(cgEvent: event)!
+                    precondition(wheel.scrollingDeltaY >= 0)
+                    if wheel.phase == .began { starts += 1 }
+                    if wheel.phase == .ended { lifts += 1 }
+                    if !wheel.momentumPhase.isEmpty {
+                        precondition(ms >= (count - 1) * gap + 160 && lifts == 1)
+                    }
+                    if wheel.momentumPhase == .ended { stops += 1 }
+                    travel += Int(wheel.scrollingDeltaY)
+                    if ms <= 100 { first100 = travel }
+                }
+            }
+            precondition(pad.finished && lifts == 1 && stops == 1)
+            precondition(travel - beforeLastTick <= 4096)
+            return (travel, first100, starts)
+        }
+        let steady = replay(4, gap: 120)
+        let quick = replay(4, gap: 50)
+        let spin = replay(10, gap: 10)
+        precondition(steady.contacts == 1 && steady.travel == 365)
+        precondition(quick.travel == 391 && quick.first100 > steady.first100)
+        precondition(spin.contacts == 1 && spin.first100 > 300 && spin.travel == 1553)
+        precondition(replay(90, gap: 1).contacts == 1)
+        print("PASS  mirror scroll cadence, contact window and sub-frame accumulation")
 
         precondition(route(line(12)) == route(line(1)) && route(line(1, x: 1)) == .pass)
         func tick(_ time: Double, _ previous: WheelMotion? = nil, y: Int = 1,

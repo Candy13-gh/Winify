@@ -42,4 +42,6 @@ Winify 使用独立编写的滚轮计算和事件处理，没有引入上游源�
 
 「iPhone 镜像」的滚轮模拟参考 Mac Mouse Fix 的[触控板模拟参数](https://github.com/noah-nuebling/mac-mouse-fix/blob/3.1.0/Helper/Core/Config/ScrollConfig.swift#L819-L822)、[事件配对](https://github.com/noah-nuebling/mac-mouse-fix/blob/3.1.0/Helper/Core/Touch/GestureScrollSimulator.m#L569-L640)和[惯性切换](https://github.com/noah-nuebling/mac-mouse-fix/blob/3.1.0/Helper/Core/Scroll/Scroll.m#L941-L1015)。模拟手指滑动时，每次位移都发出一对时间戳相同的滚动和手势事件。松手时先用零位移结束接触，再单独发送递减的惯性滚动。Winify 为镜像单独设置每格距离和连续滚动上限，惯性包含在总距离内。
 
+在 Mac Mouse Fix 中，[模拟选项只在高平滑度下显示](https://github.com/noah-nuebling/mac-mouse-fix/blob/3.1.0/App/UI/Main/Tabs/ScrollTabController.swift#L99-L108)。Winify 将其用于镜像，保留独立的速度设置。标准档 1 倍速、显示高度 1080 时，慢拨每格 90 像素。沿用[最近三个间隔的均值](https://github.com/noah-nuebling/mac-mouse-fix/blob/3.1.0/Helper/Core/Scroll/ScrollAnalyzer.m#L211-L247)计算速度，快拨每格最多 180 像素。按[动画阶段判断](https://github.com/noah-nuebling/mac-mouse-fix/blob/3.1.0/Helper/Core/Touch/TouchAnimatorBase.swift#L556-L600)，即使速度已经下降，最后一次拨动后的前 160 毫秒内仍发送手势事件。续拨以最近一帧为起点，单次待滚动距离上限为 4096 像素。镜像模式不叠加跨次快速拨动的额外倍速。
+
 早期试验也参考了 [iphone-mirror-mcp 的手势说明](https://github.com/nickatnight96/iphone-mirror-mcp/blob/14da7d5c244f1bac933874b67d9f9f3dde4ad757/docs/architecture.md#gestures)。模拟仅在 macOS 端生成滚动相关事件，部分手势字段未公开，系统更新可能影响效果。关闭模拟后沿用无手势阶段的像素滚动。

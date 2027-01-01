@@ -20,6 +20,8 @@ final class MirrorGesture {
     private var amount = 0
     private var emitted = 0
     private var start: TimeInterval = 0
+    private var lastFrame: TimeInterval?
+    private var lastInput: TimeInterval = 0
     private var touching = false
     private var coasting = false
     private var lineRemainder = 0
@@ -42,35 +44,44 @@ final class MirrorGesture {
 
     func add(_ distance: Int, now: TimeInterval) -> Bool {
         guard !finished, !coasting else { return false }
-        amount = min(max(480, distance), amount - emitted + distance)
+        // Multiple notches can arrive before a display frame. Rebase on
+        // the last frame, never on each arrival (which stalls a fast wheel).
+        amount = min(4096, amount - emitted + distance)
         emitted = 0
-        start = now - (touching ? 0 : MirrorScroll.interval)
+        start = lastFrame ?? now - MirrorScroll.interval
+        lastInput = now
         return true
     }
 
-    // Integrate a drag force proportional to speed^0.7. Match the speed at
-    // lift and reserve the distance of the coast from the original tick.
-    private func position(_ elapsed: Double) -> (pixels: Int, momentum: Bool) {
-        let total = Double(amount)
+    // The time when drag starts and the time when the finger lifts are
+    // independent. Keep the first 160 ms of each run in contact, including
+    // the part that is already slowing down. See TouchAnimatorBase in MMF.
+    private func position(at now: TimeInterval) -> (pixels: Int, momentum: Bool) {
         guard duration > 0, amount > 3 else { return (amount, false) }
-        let velocity = total / duration
-        let cutoff = 30.0
+        let total = Double(amount)
+        let elapsed = max(0, now - start)
+        let cutoff = pow(30.0, 1.3)
         let drag = 40.0
-        let tail = max(0, (pow(velocity, 1.3) - pow(cutoff, 1.3)) / (1.3 * drag))
-        let release = max(MirrorScroll.interval, (total - tail) / velocity)
-        if elapsed <= release || tail == 0 {
-            return (min(amount, Int((velocity * max(0, elapsed)).rounded())), false)
+        // If the drag curve alone covers the whole distance, solve for
+        // its initial velocity so there's no leftover travel or speed jump.
+        let velocity = min(total / duration, pow(total * 1.3 * drag + cutoff, 1 / 1.3))
+        let tail = max(0, (pow(velocity, 1.3) - cutoff) / (1.3 * drag))
+        let transition = max(0, (total - tail) / velocity)
+        if elapsed <= transition || tail == 0 {
+            return (min(amount, Int((velocity * elapsed).rounded())), false)
         }
-        let speed = pow(max(0, pow(velocity, 0.3) - 0.3 * drag * (elapsed - release)), 1 / 0.3)
-        let left = max(0, (pow(speed, 1.3) - pow(cutoff, 1.3)) / (1.3 * drag))
-        let reserved = total - release * velocity
-        return (min(amount, Int((total - reserved * left / tail).rounded())), true)
+        let speed = pow(max(0, pow(velocity, 0.3) - 0.3 * drag * (elapsed - transition)), 1 / 0.3)
+        let left = max(0, (pow(speed, 1.3) - cutoff) / (1.3 * drag))
+        let dragOnly = (lastFrame ?? start) >= start + transition
+        let lift = dragOnly && now - lastInput >= MirrorScroll.tickWindow
+        return (min(amount, Int((total - left).rounded())), lift)
     }
 
     func next(now: TimeInterval) -> [CGEvent] {
         guard !finished else { return [] }
         if emitted == amount { return finish() }
-        let sample = position(now - start)
+        let sample = position(at: now)
+        lastFrame = now
         let delta = sample.pixels - emitted
         guard delta > 0 else { return [] }
         emitted += delta
