@@ -34,6 +34,7 @@ struct MouseSettings: Codable, Equatable {
 
 enum Wheel {
     static let marker: Int64 = 0x57464D4F555345
+    static let mirrorMarker = marker + 1
     enum Output: Equatable {
         case pass
         case zoom(inward: Bool)

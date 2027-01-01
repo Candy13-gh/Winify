@@ -65,6 +65,9 @@ private final class WheelTap {
     private var port: CFMachPort!
     private var source: CFRunLoopSource!
     private var motion: WheelMotion?
+    private var mirrorApp: NSRunningApplication?
+    private var mirrorLaunch: NSObjectProtocol?
+    private var mirrorScroll: MirrorScroll?
     private var timer: Timer?
     private var lastZoom: (pid: pid_t, inward: Bool, time: TimeInterval)?
     var settings: MouseSettings { didSet { cancel(); lastZoom = nil } }
@@ -72,6 +75,17 @@ private final class WheelTap {
 
     init?(settings: MouseSettings) {
         self.settings = settings
+        // Resolve the app outside the tap. Scrolling follows the event target,
+        // even when the foreground app is on the other side of the screen.
+        mirrorLaunch = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  app.bundleIdentifier == MirrorScroll.bundleID else { return }
+            self?.mirrorApp = app
+        }
+        mirrorApp = NSRunningApplication.runningApplications(withBundleIdentifier: MirrorScroll.bundleID)
+            .first { !$0.isTerminated }
         let mask = CGEventMask(1) << CGEventType.scrollWheel.rawValue
         guard let port = CGEvent.tapCreate(tap: .cgAnnotatedSessionEventTap, place: .tailAppendEventTap,
             options: .defaultTap, eventsOfInterest: mask, callback: { _, type, event, context in
@@ -92,6 +106,7 @@ private final class WheelTap {
     }
 
     deinit {
+        if let mirrorLaunch { NSWorkspace.shared.notificationCenter.removeObserver(mirrorLaunch) }
         cancel()
         if let port { CFMachPortInvalidate(port) }
         if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
@@ -101,6 +116,34 @@ private final class WheelTap {
         timer?.invalidate()
         timer = nil
         motion = nil
+        mirrorScroll = nil
+    }
+
+    private func startMirror(_ event: CGEvent, pid: pid_t, x: Int, y: Int) -> Unmanaged<CGEvent>? {
+        if mirrorScroll?.append(event, x: x, y: y) == true { return nil }
+        cancel()
+        guard let scroll = MirrorScroll(pid: pid, event: event, x: x, y: y, settings: settings,
+                                        reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion),
+              let first = scroll.next() else { return Unmanaged.passUnretained(event) }
+        if !scroll.finished {
+            mirrorScroll = scroll
+            let watch = Timer(timeInterval: MirrorScroll.interval, repeats: true) { [weak self] _ in
+                self?.tickMirror()
+            }
+            timer = watch
+            RunLoop.main.add(watch, forMode: .common)
+        }
+        return Unmanaged.passRetained(first)
+    }
+
+    private func tickMirror() {
+        guard active, let scroll = mirrorScroll, let app = mirrorApp,
+              app.processIdentifier == scroll.pid, !app.isTerminated, let cursor = CGEvent(source: nil),
+              scroll.matches(cursor.location, flags: CGEventSource.flagsState(.combinedSessionState)),
+              let event = scroll.next() else { cancel(); return }
+        event.setIntegerValueField(.eventSourceUserData, value: Wheel.mirrorMarker)
+        event.post(tap: .cgSessionEventTap)
+        if scroll.finished { cancel() }
     }
 
     private func span(at point: CGPoint, horizontal: Bool) -> Double {
@@ -115,7 +158,14 @@ private final class WheelTap {
 
     private func handle(_ event: CGEvent) -> Unmanaged<CGEvent>? {
         let original = Unmanaged.passUnretained(event)
-        if event.getIntegerValueField(.eventSourceUserData) == Wheel.marker { return original }
+        let marker = event.getIntegerValueField(.eventSourceUserData)
+        if marker == Wheel.marker { return original }
+        if marker == Wheel.mirrorMarker {
+            // The window under the cursor can change between animation ticks.
+            guard let app = mirrorApp, MirrorScroll.targets(event, pid: app.processIdentifier),
+                  !app.isTerminated else { return nil }
+            return original
+        }
         let now = ProcessInfo.processInfo.systemUptime
         switch Wheel.route(event, settings: settings) {
         case .pass:
@@ -133,6 +183,10 @@ private final class WheelTap {
             return nil
         case .scroll(let x, let y):
             lastZoom = nil
+            if let app = mirrorApp, MirrorScroll.targets(event, pid: app.processIdentifier), !app.isTerminated {
+                return startMirror(event, pid: app.processIdentifier, x: x, y: y)
+            }
+            if mirrorScroll != nil { cancel() }
             var next = WheelMotion(x: x, y: y, event: event, settings: settings, now: now,
                                    screenSpan: span(at: event.location, horizontal: x != 0),
                                    reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,

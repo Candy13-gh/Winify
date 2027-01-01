@@ -65,6 +65,58 @@ extension AutoQuitTests {
         print("PASS  continuous and phased events bypass mouse optimization, emitted pixels never loop")
 
         settings = MouseSettings()
+        let mirror = line(1)
+        mirror.setIntegerValueField(.eventTargetUnixProcessID, value: 42)
+        precondition(MirrorScroll.targets(mirror, pid: 42))
+        precondition(!MirrorScroll.targets(mirror, pid: 41) && !MirrorScroll.targets(line(1), pid: 0))
+        func gesture(_ event: CGEvent, reduced: Bool = false) -> MirrorScroll {
+            guard case let .scroll(x, y) = route(event),
+                  let scroll = MirrorScroll(pid: 42, event: event, x: x, y: y, settings: settings, reduced: reduced)
+            else { fatalError("Expected a mirror gesture") }
+            return scroll
+        }
+        func drain(_ scroll: MirrorScroll, horizontal: Bool = false) -> [Int] {
+            var steps = [Int]()
+            while let sample = scroll.next() {
+                let e = NSEvent(cgEvent: sample)!
+                precondition(e.hasPreciseScrollingDeltas && e.phase.isEmpty)
+                precondition(e.momentumPhase.isEmpty && route(sample) == .pass)
+                precondition((horizontal ? e.scrollingDeltaY : e.scrollingDeltaX) == 0)
+                steps.append(Int(horizontal ? e.scrollingDeltaX : e.scrollingDeltaY))
+                precondition(steps.count <= 7)
+            }
+            precondition(scroll.finished && scroll.next() == nil)
+            return steps
+        }
+        precondition(drain(gesture(mirror)) == Array(repeating: -12, count: 5))
+        precondition(drain(gesture(mirror, reduced: true)) == [-60])
+        mirror.flags = .maskShift
+        precondition(drain(gesture(mirror), horizontal: true).reduce(0, +) == -60)
+        mirror.flags = .maskAlternate
+        precondition(drain(gesture(mirror)) == [-1])
+        mirror.flags = []
+        settings.speed = 1.5
+        settings.reverse = false
+        settings.smoothness = .high
+        precondition(drain(gesture(mirror)).reduce(0, +) == 135)
+        settings.smoothness = .off
+        precondition(drain(gesture(mirror)) == [45])
+        settings = MouseSettings()
+        let burst = gesture(mirror)
+        for _ in 0..<40 { precondition(burst.append(mirror, x: 0, y: -1)) }
+        precondition(drain(burst).reduce(0, +) == -240)
+        let interrupted = gesture(mirror)
+        precondition(interrupted.next() != nil)
+        precondition(interrupted.append(mirror, x: 0, y: -1))
+        precondition(NSEvent(cgEvent: interrupted.next()!)!.phase.isEmpty)
+        precondition(!interrupted.append(mirror, x: 0, y: 1))
+        precondition(!interrupted.append(mirror, x: 1, y: 0))
+        precondition(!interrupted.matches(.zero, flags: []))
+        precondition(!interrupted.matches(mirror.location, flags: .maskShift))
+        mirror.setIntegerValueField(.eventTargetUnixProcessID, value: 43)
+        precondition(!interrupted.append(mirror, x: 0, y: -1))
+        print("PASS  iPhone Mirroring target, plain pixel events, short bounded bursts and interruption")
+
         precondition(route(line(12)) == route(line(1)) && route(line(1, x: 1)) == .pass)
         func tick(_ time: Double, _ previous: WheelMotion? = nil, y: Int = 1,
                   flags: CGEventFlags = [], reduced: Bool = false, target: Int64 = 10) -> WheelMotion {

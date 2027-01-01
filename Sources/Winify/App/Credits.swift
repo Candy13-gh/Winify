@@ -55,6 +55,8 @@ struct Credit: Identifiable {
                "关闭最后一个窗口后退出应用", .gpl),
         Credit("Mac Mouse Fix", "noah-nuebling/mac-mouse-fix", "3.1.0",
                "滚轮加速、惯性参数与修饰键操作", .mmf),
+        Credit("iphone-mirror-mcp", "nickatnight96/iphone-mirror-mcp", "14da7d5c244f1bac933874b67d9f9f3dde4ad757",
+               "iPhone 镜像滚动手势对照实验", .mit),
         Credit("DotQuit", "nodemt/DotQuit", "4355c73abfa0e681ab2c924880cc965f3a771040",
                "窗口关闭后的延迟检查", .gpl),
         Credit("Woosh", "notdanna/woosh", "431f69312c9cf4242a3a0665f4358839445af5fe",
