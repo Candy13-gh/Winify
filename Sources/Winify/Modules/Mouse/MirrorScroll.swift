@@ -103,7 +103,8 @@ final class MirrorScroll {
         let delta = (remaining + frames - 1) / frames
         remaining -= delta
         frames -= 1
-        guard let sample = Wheel.pixels(x: x * delta, y: y * delta, at: point, flags: flags) else {
+        guard let sample = Wheel.pixels(x: x * delta, y: y * delta, at: point, flags: flags,
+                                        marker: Wheel.mirrorMarker) else {
             frames = 0
             return []
         }

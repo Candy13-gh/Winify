@@ -78,7 +78,10 @@ enum Wheel {
         return .scroll(x: 0, y: vertical * sign)
     }
 
-    static func pixels(x: Int, y: Int, at point: CGPoint, flags: CGEventFlags) -> CGEvent? {
+    // Some systems keep the first user-data value on a wheel event, even
+    // after another setter call. Supply its final routing tag up front.
+    static func pixels(x: Int, y: Int, at point: CGPoint, flags: CGEventFlags,
+                       marker: Int64 = Wheel.marker) -> CGEvent? {
         guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
                                   wheel1: Int32(clamping: y), wheel2: Int32(clamping: x), wheel3: 0) else { return nil }
         event.location = point

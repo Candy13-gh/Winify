@@ -125,7 +125,6 @@ private final class WheelTap {
     }
 
     private func postMirror(_ event: CGEvent) {
-        event.setIntegerValueField(.eventSourceUserData, value: Wheel.mirrorMarker)
         event.post(tap: .cgSessionEventTap)
     }
 

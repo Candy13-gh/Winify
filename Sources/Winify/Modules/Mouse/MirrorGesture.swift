@@ -122,7 +122,8 @@ final class MirrorGesture {
     private func packet(_ pixels: Int, contact: CGScrollPhase? = nil,
                         momentum: CGMomentumScrollPhase? = nil) -> [CGEvent] {
         let dx = x * pixels, dy = y * pixels
-        guard let wheel = Wheel.pixels(x: dx, y: dy, at: point, flags: flags) else { return [] }
+        guard let wheel = Wheel.pixels(x: dx, y: dy, at: point, flags: flags,
+                                       marker: Wheel.mirrorMarker) else { return [] }
         // Quantize cumulative line travel, not every small frame independently.
         lineRemainder += pixels
         let lines = (lineRemainder + 5) / 10
@@ -138,7 +139,7 @@ final class MirrorGesture {
         wheel.setIntegerValueField(Field.inverted, value: 1)
         if let momentum {
             wheel.setIntegerValueField(.scrollWheelEventMomentumPhase, value: Int64(momentum.rawValue))
-            return [wheel]
+            return stamped([wheel])
         }
         guard let contact, let gesture = CGEvent(source: nil) else { return [] }
         let phase = Int64(contact.rawValue)
@@ -150,7 +151,9 @@ final class MirrorGesture {
         gesture.setIntegerValueField(Field.phase, value: phase)
         gesture.setDoubleValueField(Field.x, value: Double(dx) * 1.67)
         gesture.setDoubleValueField(Field.y, value: Double(dy) * 1.67)
-        gesture.timestamp = wheel.timestamp
-        return [wheel, gesture]
+        gesture.setIntegerValueField(.eventSourceUserData, value: Wheel.mirrorMarker)
+        // New CGEvents can have timestamp zero. Stamp both halves before
+        // posting so they describe one sample even on separate queue turns.
+        return stamped([wheel, gesture])
     }
 }

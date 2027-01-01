@@ -83,6 +83,7 @@ extension AutoQuitTests {
         func drain(_ scroll: MirrorScroll, horizontal: Bool = false) -> [Int] {
             var steps = [Int]()
             while let sample = scroll.next().first {
+                precondition(sample.getIntegerValueField(.eventSourceUserData) == Wheel.mirrorMarker)
                 let e = NSEvent(cgEvent: sample)!
                 precondition(e.hasPreciseScrollingDeltas && e.phase.isEmpty)
                 precondition(e.momentumPhase.isEmpty && route(sample) == .pass)
@@ -132,6 +133,7 @@ extension AutoQuitTests {
             precondition(pair.count == 2 && pair[0].type == .scrollWheel && pair[1].type == MirrorGesture.type)
             let wheel = NSEvent(cgEvent: pair[0])!
             precondition(wheel.hasPreciseScrollingDeltas && wheel.phase == phase && wheel.momentumPhase.isEmpty)
+            precondition(pair[0].timestamp > 0)
             precondition(pair[1].timestamp == pair[0].timestamp && pair[0].location == pair[1].location)
             precondition(pair[1].getIntegerValueField(CGEventField(rawValue: 110)!) == 6)
             precondition(pair[1].getIntegerValueField(CGEventField(rawValue: 132)!) ==
@@ -145,6 +147,10 @@ extension AutoQuitTests {
         let pad = MirrorScroll(pid: 42, event: mirror, x: 0, y: -1, settings: settings, reduced: false, now: 1)!
         var stream = [CGEvent]()
         for frame in 0...70 { stream += pad.next(now: 1 + Double(frame) / 60) }
+        precondition(stream.allSatisfy {
+            $0.getIntegerValueField(.eventSourceUserData) == Wheel.mirrorMarker && $0.timestamp > 0
+        })
+        precondition(zip(stream, stream.dropFirst()).allSatisfy { $0.timestamp <= $1.timestamp })
         var i = 0, distanceY: CGFloat = 0
         while i + 1 < stream.count && stream[i+1].type == MirrorGesture.type {
             let wheel = NSEvent(cgEvent: stream[i])!
