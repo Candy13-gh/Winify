@@ -86,7 +86,8 @@ private final class WheelTap {
         }
         mirrorApp = NSRunningApplication.runningApplications(withBundleIdentifier: MirrorScroll.bundleID)
             .first { !$0.isTerminated }
-        let mask = CGEventMask(1) << CGEventType.scrollWheel.rawValue
+        let mask = (CGEventMask(1) << CGEventType.scrollWheel.rawValue)
+                 | (CGEventMask(1) << MirrorGesture.type.rawValue)
         guard let port = CGEvent.tapCreate(tap: .cgAnnotatedSessionEventTap, place: .tailAppendEventTap,
             options: .defaultTap, eventsOfInterest: mask, callback: { _, type, event, context in
                 guard let context else { return Unmanaged.passUnretained(event) }
@@ -116,9 +117,9 @@ private final class WheelTap {
         timer?.invalidate()
         timer = nil
         motion = nil
-        if let scroll = mirrorScroll, let lift = scroll.finish(), let app = mirrorApp,
+        if let scroll = mirrorScroll, let app = mirrorApp,
            app.processIdentifier == scroll.pid, !app.isTerminated {
-            postMirror(lift)
+            scroll.finish().forEach(postMirror)
         }
         mirrorScroll = nil
     }
@@ -132,8 +133,10 @@ private final class WheelTap {
         if mirrorScroll?.append(event, x: x, y: y) == true { return nil }
         cancel()
         guard let scroll = MirrorScroll(pid: pid, event: event, x: x, y: y, settings: settings,
-                                        reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion),
-              let first = scroll.next() else { return Unmanaged.passUnretained(event) }
+                                        reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        else { return Unmanaged.passUnretained(event) }
+        let packet = scroll.next()
+        guard let first = packet.first else { return Unmanaged.passUnretained(event) }
         if !scroll.finished {
             mirrorScroll = scroll
             let watch = Timer(timeInterval: MirrorScroll.interval, repeats: true) { [weak self] _ in
@@ -142,10 +145,10 @@ private final class WheelTap {
             timer = watch
             RunLoop.main.add(watch, forMode: .common)
         }
-        // Keep a previous lift and the next mayBegin ordered on the same
+        // Keep a previous lift and the next contact ordered on the same
         // session queue, including when reversing the wheel mid-gesture.
         if scroll.simulating {
-            postMirror(first)
+            packet.forEach(postMirror)
             return nil
         }
         return Unmanaged.passRetained(first)
@@ -154,9 +157,9 @@ private final class WheelTap {
     private func tickMirror() {
         guard active, let scroll = mirrorScroll, let app = mirrorApp,
               app.processIdentifier == scroll.pid, !app.isTerminated, let cursor = CGEvent(source: nil),
-              scroll.matches(cursor.location, flags: CGEventSource.flagsState(.combinedSessionState)),
-              let event = scroll.next() else { cancel(); return }
-        postMirror(event)
+              scroll.matches(cursor.location, flags: CGEventSource.flagsState(.combinedSessionState))
+        else { cancel(); return }
+        scroll.next().forEach(postMirror)
         if scroll.finished { cancel() }
     }
 
@@ -180,6 +183,7 @@ private final class WheelTap {
                   !app.isTerminated else { return nil }
             return original
         }
+        guard event.type == .scrollWheel else { return original }
         let now = ProcessInfo.processInfo.systemUptime
         switch Wheel.route(event, settings: settings) {
         case .pass:

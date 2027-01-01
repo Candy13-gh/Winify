@@ -40,4 +40,6 @@ Winify 使用独立编写的滚轮计算和事件处理，没有引入上游源�
 
 柔和档使用更缓的衰减。连续拨动的额外加速有上限，未模拟完整的触控板手势和回弹。缩放仍使用应用快捷键。
 
-「iPhone 镜像」的专用模式参考了 [iphone-mirror-mcp 的手势说明](https://github.com/nickatnight96/iphone-mirror-mcp/blob/14da7d5c244f1bac933874b67d9f9f3dde4ad757/docs/architecture.md#gestures)。Winify 把同一方向的连续拨动合为一段滚动，使用预备、开始、变化、结束阶段。抬起时位移为零，不额外发送惯性。关闭模拟时沿用无阶段标记的像素滚动。
+「iPhone 镜像」的滚轮模拟参考 Mac Mouse Fix 的[触控板模拟参数](https://github.com/noah-nuebling/mac-mouse-fix/blob/3.1.0/Helper/Core/Config/ScrollConfig.swift#L819-L822)、[事件配对](https://github.com/noah-nuebling/mac-mouse-fix/blob/3.1.0/Helper/Core/Touch/GestureScrollSimulator.m#L569-L640)和[惯性切换](https://github.com/noah-nuebling/mac-mouse-fix/blob/3.1.0/Helper/Core/Scroll/Scroll.m#L941-L1015)。模拟手指滑动时，每次位移都发出一对时间戳相同的滚动和手势事件。松手时先用零位移结束接触，再单独发送递减的惯性滚动。Winify 为镜像单独设置每格距离和连续滚动上限，惯性包含在总距离内。
+
+早期试验也参考了 [iphone-mirror-mcp 的手势说明](https://github.com/nickatnight96/iphone-mirror-mcp/blob/14da7d5c244f1bac933874b67d9f9f3dde4ad757/docs/architecture.md#gestures)。模拟仅在 macOS 端生成滚动相关事件，部分手势字段未公开，系统更新可能影响效果。关闭模拟后沿用无手势阶段的像素滚动。

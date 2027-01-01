@@ -15,32 +15,28 @@ final class MirrorScroll {
     private let steps: Int
     private var remaining = 0
     private var frames = 0
-    private var prime: CGEvent?
-    private var lift: CGEvent?
-    private var began = false
-    var simulating: Bool { lift != nil }
-    var finished: Bool { frames == 0 && !simulating }
+    private let gesture: MirrorGesture?
+    var simulating: Bool { gesture != nil }
+    var finished: Bool { gesture?.finished ?? (frames == 0) }
 
     static func targets(_ event: CGEvent, pid: pid_t) -> Bool {
         pid > 0 && event.getIntegerValueField(.eventTargetUnixProcessID) == Int64(pid)
     }
 
-    init?(pid: pid_t, event: CGEvent, x: Int, y: Int, settings: MouseSettings, reduced: Bool) {
+    init?(pid: pid_t, event: CGEvent, x: Int, y: Int, settings: MouseSettings, reduced: Bool,
+          now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         guard Self.targets(event, pid: pid) else { return nil }
         self.pid = pid
         self.x = x
         self.y = y
         point = event.location
         flags = event.flags
+        let immediate = reduced || settings.smoothness == .off
         if settings.simulateTrackpad {
-            // Reserve both boundaries before sending anything. The lift must
-            // still be available after a failed allocation or a cancelled timer.
-            guard let start = Wheel.pixels(x: 0, y: 0, at: point, flags: flags),
-                  let end = Wheel.pixels(x: 0, y: 0, at: point, flags: flags) else { return nil }
-            start.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(CGScrollPhase.mayBegin.rawValue))
-            prime = start
-            lift = end
-        }
+            guard let pad = MirrorGesture(point: point, flags: flags, x: x, y: y,
+                                          duration: immediate ? 0 : 0.220) else { return nil }
+            gesture = pad
+        } else { gesture = nil }
         let pixels: Int
         switch settings.action(flags) {
         case .precise: pixels = 1
@@ -48,13 +44,13 @@ final class MirrorScroll {
         default:
             switch settings.smoothness {
             case .off: pixels = 75
-            case .regular: pixels = 150
-            case .high: pixels = 210
+            case .regular: pixels = settings.simulateTrackpad ? 90 : 150
+            case .high: pixels = settings.simulateTrackpad ? 120 : 210
             }
         }
         amount = max(1, Int(Double(pixels) * settings.speed))
-        steps = reduced || settings.smoothness == .off ? 1 : min(amount, settings.smoothness == .high ? 7 : 5)
-        enqueue()
+        steps = immediate ? 1 : min(amount, settings.smoothness == .high ? 7 : 5)
+        if let gesture { _ = gesture.add(amount, now: now) } else { enqueue() }
     }
 
     func matches(_ cursor: CGPoint, flags current: CGEventFlags) -> Bool {
@@ -69,38 +65,29 @@ final class MirrorScroll {
         frames = steps
     }
 
-    func append(_ event: CGEvent, x: Int, y: Int) -> Bool {
+    func append(_ event: CGEvent, x: Int, y: Int, now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
         guard !finished, Self.targets(event, pid: pid), self.x == x, self.y == y,
               matches(event.location, flags: event.flags) else { return false }
+        if let gesture { return gesture.add(amount, now: now) }
         enqueue()
         return true
     }
 
-    func next() -> CGEvent? {
-        if let prime {
-            self.prime = nil
-            return prime
-        }
-        guard frames > 0 else { return finish() }
+    func next(now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> [CGEvent] {
+        if let gesture { return gesture.next(now: now) }
+        guard frames > 0 else { return [] }
         let delta = (remaining + frames - 1) / frames
         remaining -= delta
         frames -= 1
-        guard let sample = Wheel.pixels(x: x * delta, y: y * delta, at: point, flags: flags) else { return nil }
-        if simulating {
-            let phase: CGScrollPhase = began ? .changed : .began
-            sample.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue))
-            began = true
+        guard let sample = Wheel.pixels(x: x * delta, y: y * delta, at: point, flags: flags) else {
+            frames = 0
+            return []
         }
-        return sample
+        return [sample]
     }
 
-    func finish() -> CGEvent? {
+    func finish() -> [CGEvent] {
         frames = 0
-        defer { prime = nil; lift = nil }
-        guard prime == nil, let lift else { return nil }
-        let phase: CGScrollPhase = began ? .ended : .cancelled
-        lift.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue))
-        lift.timestamp = DispatchTime.now().uptimeNanoseconds
-        return lift
+        return gesture?.finish() ?? []
     }
 }

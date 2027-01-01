@@ -82,7 +82,7 @@ extension AutoQuitTests {
         }
         func drain(_ scroll: MirrorScroll, horizontal: Bool = false) -> [Int] {
             var steps = [Int]()
-            while let sample = scroll.next() {
+            while let sample = scroll.next().first {
                 let e = NSEvent(cgEvent: sample)!
                 precondition(e.hasPreciseScrollingDeltas && e.phase.isEmpty)
                 precondition(e.momentumPhase.isEmpty && route(sample) == .pass)
@@ -90,7 +90,7 @@ extension AutoQuitTests {
                 steps.append(Int(horizontal ? e.scrollingDeltaX : e.scrollingDeltaY))
                 precondition(steps.count <= 7)
             }
-            precondition(scroll.finished && scroll.next() == nil)
+            precondition(scroll.finished && scroll.next().isEmpty)
             return steps
         }
         precondition(drain(gesture(mirror)) == Array(repeating: -30, count: 5))
@@ -115,9 +115,9 @@ extension AutoQuitTests {
         for _ in 0..<40 { precondition(burst.append(mirror, x: 0, y: -1)) }
         precondition(drain(burst).reduce(0, +) == -480)
         let interrupted = gesture(mirror)
-        precondition(interrupted.next() != nil)
+        precondition(!interrupted.next().isEmpty)
         precondition(interrupted.append(mirror, x: 0, y: -1))
-        precondition(NSEvent(cgEvent: interrupted.next()!)!.phase.isEmpty)
+        precondition(NSEvent(cgEvent: interrupted.next().first!)!.phase.isEmpty)
         precondition(!interrupted.append(mirror, x: 0, y: 1))
         precondition(!interrupted.append(mirror, x: 1, y: 0))
         precondition(!interrupted.matches(.zero, flags: []))
@@ -128,40 +128,59 @@ extension AutoQuitTests {
 
         settings.simulateTrackpad = true
         mirror.setIntegerValueField(.eventTargetUnixProcessID, value: 42)
-        func sample(_ e: CGEvent?, _ phase: NSEvent.Phase) -> NSEvent {
-            guard let e, let ns = NSEvent(cgEvent: e) else { fatalError("Missing trackpad sample") }
-            precondition(ns.phase == phase && ns.hasPreciseScrollingDeltas && ns.momentumPhase.isEmpty)
-            precondition(route(e) == .pass)
-            if phase == .mayBegin || phase == .ended || phase == .cancelled {
-                precondition(ns.scrollingDeltaX == 0 && ns.scrollingDeltaY == 0)
-            }
-            return ns
+        func checkPair(_ pair: [CGEvent], _ phase: NSEvent.Phase) {
+            precondition(pair.count == 2 && pair[0].type == .scrollWheel && pair[1].type == MirrorGesture.type)
+            let wheel = NSEvent(cgEvent: pair[0])!
+            precondition(wheel.hasPreciseScrollingDeltas && wheel.phase == phase && wheel.momentumPhase.isEmpty)
+            precondition(pair[1].timestamp == pair[0].timestamp && pair[0].location == pair[1].location)
+            precondition(pair[1].getIntegerValueField(CGEventField(rawValue: 110)!) == 6)
+            precondition(pair[1].getIntegerValueField(CGEventField(rawValue: 132)!) ==
+                         pair[0].getIntegerValueField(.scrollWheelEventScrollPhase))
+            let dx = pair[1].getDoubleValueField(CGEventField(rawValue: 116)!)
+            let dy = pair[1].getDoubleValueField(CGEventField(rawValue: 119)!)
+            precondition(abs(dx - wheel.scrollingDeltaX * 1.67) < 0.001)
+            precondition(abs(dy - wheel.scrollingDeltaY * 1.67) < 0.001)
+            precondition(route(pair[0]) == .pass && route(pair[1]) == .pass)
         }
-        let trackpad = gesture(mirror)
-        _ = sample(trackpad.next(), .mayBegin)
-        var travelY = sample(trackpad.next(), .began).scrollingDeltaY
-        precondition(trackpad.append(mirror, x: 0, y: -1))
-        for _ in 0..<5 { travelY += sample(trackpad.next(), .changed).scrollingDeltaY }
-        precondition(travelY == -300)
-        _ = sample(trackpad.next(), .ended)
-        precondition(trackpad.finished && trackpad.next() == nil && trackpad.finish() == nil)
-        let cancelled = gesture(mirror)
-        _ = sample(cancelled.next(), .mayBegin)
-        _ = sample(cancelled.finish(), .cancelled)
-        precondition(cancelled.next() == nil)
+        let pad = MirrorScroll(pid: 42, event: mirror, x: 0, y: -1, settings: settings, reduced: false, now: 1)!
+        var stream = [CGEvent]()
+        for frame in 0...70 { stream += pad.next(now: 1 + Double(frame) / 60) }
+        var i = 0, distanceY: CGFloat = 0
+        while i + 1 < stream.count && stream[i+1].type == MirrorGesture.type {
+            let wheel = NSEvent(cgEvent: stream[i])!
+            checkPair([stream[i], stream[i+1]], i == 0 ? .began : (wheel.scrollingDeltaY == 0 ? .ended : .changed))
+            distanceY += wheel.scrollingDeltaY
+            i += 2
+        }
+        precondition(i >= 6 && NSEvent(cgEvent: stream[i-2])!.phase == .ended)
+        let touchDistance = distanceY
+        let coast = stream.dropFirst(i).map { NSEvent(cgEvent: $0)! }
+        precondition(coast.count > 3 && coast.first!.momentumPhase == .began && coast.last!.momentumPhase == .ended)
+        precondition(coast.dropFirst().dropLast().allSatisfy { $0.momentumPhase == .changed && $0.phase.isEmpty })
+        precondition(coast.last!.scrollingDeltaY == 0 && coast[0].scrollingDeltaY < coast[coast.count-2].scrollingDeltaY)
+        distanceY += coast.reduce(0) { $0 + $1.scrollingDeltaY }
+        precondition(distanceY == -90 && pad.finished && pad.finish().isEmpty)
         let reverse = gesture(mirror)
-        _ = sample(reverse.next(), .mayBegin)
-        _ = sample(reverse.next(), .began)
+        checkPair(reverse.next(), .began)
+        precondition(reverse.append(mirror, x: 0, y: -1))
         precondition(!reverse.append(mirror, x: 0, y: 1))
-        _ = sample(reverse.finish(), .ended)
-        precondition(reverse.next() == nil)
+        checkPair(reverse.finish(), .ended)
+        precondition(reverse.next().isEmpty && reverse.finish().isEmpty)
+        let fling = MirrorScroll(pid: 42, event: mirror, x: 0, y: -1, settings: settings, reduced: false, now: 1)!
+        checkPair(fling.next(now: 1), .began)
+        precondition(fling.next(now: 1.13).count == 3)
+        precondition(!fling.append(mirror, x: 0, y: -1))
+        let stop = fling.finish()
+        precondition(stop.count == 1 && NSEvent(cgEvent: stop[0])!.momentumPhase == .ended)
+        precondition(fling.finish().isEmpty)
         mirror.flags = .maskShift
         let side = gesture(mirror, reduced: true)
-        _ = sample(side.next(), .mayBegin)
-        let step = sample(side.next(), .began)
-        precondition(step.scrollingDeltaX == -150 && step.scrollingDeltaY == 0)
-        _ = sample(side.next(), .ended)
-        print("PASS  simulated trackpad phases, continuous ticks, release exactly once, reversal and horizontal axis")
+        let immediateSide = side.next()
+        precondition(side.finished && immediateSide.count == 4)
+        checkPair(Array(immediateSide.prefix(2)), .began)
+        checkPair(Array(immediateSide.suffix(2)), .ended)
+        precondition(NSEvent(cgEvent: immediateSide[0])!.scrollingDeltaX == -90)
+        print("PASS  paired trackpad contact and lift, momentum and interruption, travel \(touchDistance) -> \(distanceY)")
 
         precondition(route(line(12)) == route(line(1)) && route(line(1, x: 1)) == .pass)
         func tick(_ time: Double, _ previous: WheelMotion? = nil, y: Int = 1,

@@ -54,7 +54,7 @@ struct Credit: Identifiable {
         Credit("Swift Quit", "onebadidea/swiftquit", "e79862878defee63c77012b45f1af74cdb02bf72",
                "关闭最后一个窗口后退出应用", .gpl),
         Credit("Mac Mouse Fix", "noah-nuebling/mac-mouse-fix", "3.1.0",
-               "滚轮加速、惯性参数与修饰键操作", .mmf),
+               "滚轮加速、惯性、修饰键与触控板模拟", .mmf),
         Credit("iphone-mirror-mcp", "nickatnight96/iphone-mirror-mcp", "14da7d5c244f1bac933874b67d9f9f3dde4ad757",
                "iPhone 镜像滚动手势对照实验", .mit),
         Credit("DotQuit", "nodemt/DotQuit", "4355c73abfa0e681ab2c924880cc965f3a771040",
