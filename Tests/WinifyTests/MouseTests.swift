@@ -88,23 +88,26 @@ extension AutoQuitTests {
             precondition(scroll.finished && scroll.next() == nil)
             return steps
         }
-        precondition(drain(gesture(mirror)) == Array(repeating: -12, count: 5))
-        precondition(drain(gesture(mirror, reduced: true)) == [-60])
+        precondition(drain(gesture(mirror)) == Array(repeating: -30, count: 5))
+        precondition(drain(gesture(mirror, reduced: true)) == [-150])
         mirror.flags = .maskShift
-        precondition(drain(gesture(mirror), horizontal: true).reduce(0, +) == -60)
+        precondition(drain(gesture(mirror), horizontal: true).reduce(0, +) == -150)
         mirror.flags = .maskAlternate
         precondition(drain(gesture(mirror)) == [-1])
         mirror.flags = []
         settings.speed = 1.5
         settings.reverse = false
         settings.smoothness = .high
-        precondition(drain(gesture(mirror)).reduce(0, +) == 135)
+        precondition(drain(gesture(mirror)).reduce(0, +) == 315)
         settings.smoothness = .off
-        precondition(drain(gesture(mirror)) == [45])
+        precondition(drain(gesture(mirror)) == [112])
         settings = MouseSettings()
+        let pair = gesture(mirror)
+        precondition(pair.append(mirror, x: 0, y: -1))
+        precondition(drain(pair).reduce(0, +) == -300)
         let burst = gesture(mirror)
         for _ in 0..<40 { precondition(burst.append(mirror, x: 0, y: -1)) }
-        precondition(drain(burst).reduce(0, +) == -240)
+        precondition(drain(burst).reduce(0, +) == -480)
         let interrupted = gesture(mirror)
         precondition(interrupted.next() != nil)
         precondition(interrupted.append(mirror, x: 0, y: -1))

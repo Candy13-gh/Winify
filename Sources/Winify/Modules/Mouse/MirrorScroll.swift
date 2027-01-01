@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 
 // Keep each notch short, with larger pixel steps than desktop scrolling.
-// iPhone Mirroring must receive events via the normal session route.
+// Use the same session route as desktop scrolling.
 final class MirrorScroll {
     static let bundleID = "com.apple.ScreenContinuity"
     static let interval: TimeInterval = 1.0 / 60
@@ -31,12 +31,12 @@ final class MirrorScroll {
         let pixels: Int
         switch settings.action(flags) {
         case .precise: pixels = 1
-        case .fast: pixels = 180
+        case .fast: pixels = 360
         default:
             switch settings.smoothness {
-            case .off: pixels = 30
-            case .regular: pixels = 60
-            case .high: pixels = 90
+            case .off: pixels = 75
+            case .regular: pixels = 150
+            case .high: pixels = 210
             }
         }
         amount = max(1, Int(Double(pixels) * settings.speed))
@@ -52,7 +52,7 @@ final class MirrorScroll {
     private func enqueue() {
         // Bound queued travel on free-spinning wheels. Do not restart the
         // timer or emit another device sample between display frames.
-        remaining = min(remaining + amount, max(240, amount))
+        remaining = min(remaining + amount, max(480, amount))
         frames = steps
     }
 
