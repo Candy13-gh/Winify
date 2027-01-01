@@ -30,13 +30,6 @@ struct MouseView: View {
                     }.labelsHidden().pickerStyle(.segmented).frame(width: 200)
                 }
                 Divider()
-                HStack {
-                    Text("iPhone 镜像中模拟触控板")
-                    Spacer()
-                    Toggle("iPhone 镜像中模拟触控板", isOn: $model.settings.simulateTrackpad)
-                        .labelsHidden().toggleStyle(.switch)
-                }
-                Divider()
                 HStack(spacing: 12) {
                     Text("滚动速度")
                     Slider(value: $model.settings.speed, in: 0.5...2, step: 0.1).accessibilityLabel("滚动速度")
@@ -55,6 +48,12 @@ struct MouseView: View {
                 modifierRow("option", "Option", $model.settings.option)
                 Divider()
                 modifierRow("control", "Control", $model.settings.control)
+            }.surface()
+            HStack {
+                Text("iPhone镜像滚动优化")
+                Spacer()
+                Toggle("iPhone镜像滚动优化", isOn: $model.settings.simulateTrackpad)
+                    .labelsHidden().toggleStyle(.switch)
             }.surface()
         }
     }
