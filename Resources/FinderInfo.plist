@@ -5,8 +5,8 @@
     <key>CFBundleExecutable</key><string>WinifyFinder</string>
     <key>CFBundleName</key><string>WinifyFinder</string>
     <key>CFBundleDisplayName</key><string>Winify</string>
-    <key>CFBundleVersion</key><string>95</string>
-    <key>CFBundleShortVersionString</key><string>0.2.2</string>
+    <key>CFBundleVersion</key><string>96</string>
+    <key>CFBundleShortVersionString</key><string>0.3.0</string>
     <key>CFBundlePackageType</key><string>XPC!</string>
     <key>NSDesktopFolderUsageDescription</key>
     <string>Winify 需要访问“桌面”来执行你选择的新建、复制、粘贴、移动或删除操作。粘贴文字和图片会在这里保存为 TXT 和 PNG 文件。</string>
